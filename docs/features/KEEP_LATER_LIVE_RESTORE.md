@@ -1,0 +1,124 @@
+# Keep-Later Live Restore (#346)
+
+This supersedes the earlier preparation-only limitation **for the keep-later
+method**. Import backup records into current data is still disabled and separate.
+The older preview/offline workspace entry points remain available for diagnostics.
+
+## User Flow
+
+File > Restore backup > select ZIP > Return to backup state and keep later records
+> Continue. Choose an external private safety-backup folder, then confirm pausing.
+The application closes current sessions, drains process sampling and keeps
+recording paused through final review/application. Cancelling resumes the original
+data. Final approval is explicit and defaults to Cancel, not Apply.
+Conflicting background view reads are drained before storage closes, new refreshes
+are gated during review, and cached/pre-restore query generations are invalidated
+before displaying the reopened database.
+
+The final window shows cutoff, adjusted session count, backup records excluded
+at/after cutoff, retained counts, conflicts/warnings and safety ZIP location.
+Applying requires both a checkbox acknowledging the policy and clicking Apply.
+Current settings are always kept in this first supported mode. Backup-settings
+restore is not silently performed.
+
+## Boundary Policy: keep-later-observed-clipping-v1
+
+- Require valid backup metadata time, not an inferred heartbeat cutoff.
+- Retain backup records before cutoff and current records at/after cutoff.
+  Point events exactly at cutoff belong to current. Backup rows starting at/after
+  cutoff are omitted and counted explicitly.
+- Clip crossing intervals to their selected side on **copies**. Updated duration
+  is the smaller of the stored duration (when present) and clipped interval length;
+  do not inflate accumulated time. First/last observations are clipped to bounds.
+- Open backup foreground/process/runtime sessions can end only at a confirmed
+  last observation, clipped to cutoff. Mark runtime shutdown reason
+  `restore-boundary`, not a normal application exit. No unobserved tail is added.
+- Open current sessions are not guessed: the live workflow closes them before
+  capture. Historical open current records still block. Open backup idle sessions
+  have no observation column and therefore block rather than invent an idle end.
+- Invalid/offset-free timestamps, unknown schemas, missing runtime parents and
+  ambiguous identity/user assignments still block. Do not force-enable a blocked
+  plan. Backup metadata wins for matched app/category identities as shown in
+  review; new current identities are retained. The existing user-assignment
+  conflict blocker is not bypassed.
+
+Raw current snapshots and original settings are retained independently of the
+normalized copies. `policy.json` records the boundary policy, counts, plan hash
+and diagnostics. The mandatory verified safety ZIP covers the unnormalized
+current snapshot/settings. Generation failure/cancellation may retain private
+operation directories; they are not automatically cleaned or uploaded.
+
+## Swap, Reopen And Failure Recovery
+
+After all recording writers are closed, Seal switches SQLite to DELETE journal
+mode and refuses leftover sidecars or an active conflicting writer. Capture uses
+the SQLite backup API; do not copy live main/WAL files. Immediately before apply,
+recheck the sealed live-file hash, current settings, result integrity/schema and
+safety ZIP hash/contents. Changed evidence means capture/review again, not an
+automatic overwrite.
+
+Copy result to a new sibling, flush a version-1 Installing receipt to
+`timepilot.db.keep-later.json`, then use Windows File.Replace with a unique sibling
+rollback DB. Verify original rollback bytes and new DB before reopening storage.
+Commit the receipt only after app initialization succeeds. Keep rollback evidence
+and safety ZIP; settings files are not replaced.
+
+If validation/reopen/commit fails after swap, close partial storage, clear SQLite
+pools, restore a verified copy of the rollback DB, preserve the failed DB, and
+reopen the original. A failure of that recovery is explicitly RecoveryRequired;
+do not start recording against uncertain storage. No legacy EXE fallback is used.
+
+Startup checks pending receipts before normal app storage initialization. If the
+packaged target has pending evidence, it is checked before migration/path fallback.
+If the
+file exactly matches original, clear the pending operation; if it exactly matches
+the staged result and rollback evidence is valid, restore original. Unexpected
+contents, unknown states/schemas, missing evidence or sidecars stop startup for
+manual recovery rather than guessing. A crash during app reopen may leave new
+initialization writes, causing this conservative manual-recovery path. This is
+not a guarantee of fully automatic recovery from all power/disk failures.
+
+Atomic rename and flushed receipt reduce torn state; they do not guarantee media
+durability under power loss. Receipts/hashes are local accidental-change evidence,
+not authenticated authorization. Files contain private, unencrypted activity data.
+Retain them for recovery, do not attach them to public issues. Cleanup/retention
+and recovery UX remain follow-up work.
+
+## Verification
+
+Synthetic tests cover real target replacement, retained records/FKs/settings,
+mandatory safety backup, stale inputs/results/settings/safety, locked target,
+reopen failure before/after partial writes, recovery failure, interrupted rename,
+unexpected changed DB, receipt traversal rejection, boundary clipping, observed
+open sessions, omitted backup events and unobserved idle blocking. KO/EN forms
+verify mode selection, consent, blocked plans and Cancel default.
+
+```powershell
+dotnet test TimePilot.Tests/TimePilot.Tests.csproj -c Release --no-restore
+dotnet test TimePilot.Analytics.ConsumerTests/TimePilot.Analytics.ConsumerTests.csproj -c Release --no-restore
+```
+
+## Manual F5 Check
+
+**Actual Apply is destructive. Do not use everyday SharedStoreData for the first
+application test.** SharedStoreData remains correct for ordinary development/UI
+inspection; its DB is real user data. No agent-run tests launch it.
+
+1. Create a normal full backup ZIP. Extract its timepilot.db/settings.json into a
+   disposable external folder while no app is using that folder.
+2. In Visual Studio create a separate RestoreSandbox launch profile, using the
+   same executable project and `--data-dir "<absolute disposable folder>"`.
+   Do not overwrite the existing SharedStoreData profile. Exit other app instances
+   and F5. Check [DEV] and the actual DB path before any restore.
+3. Select a known earlier ZIP, choose keep-later, choose an external safety folder,
+   review and Cancel first. Confirm recording resumes without database replacement.
+4. Repeat and approve only a blocker-free plan. Confirm earlier data comes from
+   backup, later data remains, settings stay current, safety ZIP exists, and new
+   records continue. Exit/reopen the same sandbox profile and check persistence.
+5. A blocked unknown/open session is a supported refusal, not permission to edit
+   the SQLite file manually. Report diagnostics with personal data removed.
+
+The first actual-PC sandbox lifecycle check remains user-run. No version bump,
+Store deployment or Pro public contract change is part of this PR. #346 is not
+closed merely by implementing this method: manual verification and remaining
+policy/UX cases must be reviewed before release.

@@ -47,11 +47,16 @@ namespace TimePilot.WinForms
                 settings.UiLanguage,
                 plan,
                 progress => service.InspectBackupDetailedComparison(dialog.FileName, progress: progress),
-                prepareFrozen: owner => ReviewFrozenRestoreAsync(owner, dialog.FileName));
+                prepareFrozen: owner => ReviewFrozenRestoreAsync(owner, dialog.FileName), allowKeepLater: true);
             restoreModeChoiceForm.Icon = Icon;
-            if (restoreModeChoiceForm.ShowDialog(this) != DialogResult.OK
-                || restoreModeChoiceForm.Choice != RestoreModeChoice.FullReplace)
+            if (restoreModeChoiceForm.ShowDialog(this) != DialogResult.OK)
                 return;
+            if (restoreModeChoiceForm.Choice == RestoreModeChoice.KeepLater)
+            {
+                await ApplyKeepLaterRestoreAsync(dialog.FileName);
+                return;
+            }
+            if (restoreModeChoiceForm.Choice != RestoreModeChoice.FullReplace) return;
 
             using var safetyBackupChoiceForm =
                 new RestoreSafetyBackupChoiceForm(settings.UiLanguage);

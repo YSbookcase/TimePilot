@@ -1,0 +1,147 @@
+using System.Globalization;
+using System.Text.Json;
+using Microsoft.Data.Sqlite;
+
+namespace TimePilot.WinForms.KYS24;
+
+internal sealed record KeepLaterLivePackage(string DirectoryPath, string ResultPath, string ResultHash,
+    string SourceHash, string SettingsHash, string SafetyPath, string SafetyHash, KeepLaterRestorePreparation Preparation, int AdjustedSessions, int OmittedBackupRecords)
+{
+    public const string BoundaryPolicy = "keep-later-observed-clipping-v1";
+
+    public static KeepLaterLivePackage Create(KeepLaterPreparationCapture capture, string sourceHash, string parent)
+    {
+        if (capture.ReferenceAt is not { } cutoff || cutoff > capture.ObservedAt)
+            throw new InvalidDataException("A valid backup metadata cutoff is required.");
+        KeepLaterStagingBuilder.CheckReparsePoints(parent);
+        var root = Path.Combine(parent, "keep-later-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var original = Path.Combine(root, "original");
+        Directory.CreateDirectory(original);
+        File.Copy(capture.CurrentSnapshot, Path.Combine(original, "timepilot.db"));
+        File.Copy(capture.SettingsSnapshot, Path.Combine(original, "settings.json"));
+        using (var settings = JsonDocument.Parse(File.ReadAllBytes(capture.SettingsSnapshot)))
+            if (settings.RootElement.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Invalid current settings.");
+        KeepLaterStagingBuilder.ValidateSnapshot(Path.Combine(original, "timepilot.db"));
+        var safety = Path.Combine(root, "before-restore.zip");
+        new DataBackupService(original).CreateBackup(safety, DateTimeOffset.UtcNow);
+        var backup = Path.Combine(root, "backup.db");
+        var current = Path.Combine(root, "current.db");
+        File.Copy(capture.BackupSnapshot, backup);
+        File.Copy(capture.CurrentSnapshot, current);
+        KeepLaterStagingBuilder.ValidateSnapshot(backup);
+        KeepLaterStagingBuilder.ValidateSnapshot(current);
+        var adjusted = Normalize(backup, cutoff, capture.ObservedAt, before: true, out var omitted)
+            + Normalize(current, cutoff, capture.ObservedAt, before: false, out _);
+        KeepLaterRestorePreparation plan;
+        using (var b = Open(backup))
+        using (var c = Open(current))
+        {
+            var preview = KeepLaterRestorePreviewReader.Read(b, c, cutoff, capture.ObservedAt);
+            plan = KeepLaterRestorePreparation.Build(preview, CategoryImportService.ReadState(b), CategoryImportService.ReadState(c),
+                HashShared(backup), HashShared(current), RestoreSettingsChoice.KeepCurrent);
+        }
+        File.WriteAllText(Path.Combine(root, "policy.json"), JsonSerializer.Serialize(new
+        {
+            Policy = BoundaryPolicy, Cutoff = cutoff, AdjustedSessions = adjusted, OmittedBackupRecords = omitted, plan.PlanSha256, plan.Blockers, plan.Warnings
+        }));
+        var result = Path.Combine(root, "result.db");
+        if (!plan.HasUnresolvedIssues) KeepLaterStagingBuilder.Build(backup, current, result, plan);
+        return new(root, result, File.Exists(result) ? KeepLaterStagingBuilder.Hash(result) : "", sourceHash,
+            KeepLaterStagingBuilder.Hash(capture.SettingsSnapshot), safety, KeepLaterStagingBuilder.Hash(safety), plan, adjusted, omitted);
+    }
+
+    // Normalize copies, never the live DB. No end time is invented for an unobserved open session.
+    private static int Normalize(string path, DateTimeOffset cutoff, DateTimeOffset observedAt, bool before, out int omitted)
+    {
+        using var connection = Open(path);
+        using var tx = connection.BeginTransaction();
+        var changes = 0;
+        omitted = 0;
+        string[] tables = ["system_events", "foreground_sessions", "idle_sessions", "process_runtime_sessions", "app_runtime_sessions"];
+        foreach (var table in tables)
+        {
+            var point = table == "system_events";
+            var observation = table == "app_runtime_sessions" ? "last_heartbeat_at" : table is "foreground_sessions" or "process_runtime_sessions" ? "last_observed_at" : null;
+            var rows = new List<(long Id, DateTimeOffset Start, DateTimeOffset? End, DateTimeOffset? Last, long? Duration)>();
+            using (var read = connection.CreateCommand())
+            {
+                read.Transaction = tx;
+                read.CommandText = point ? $"SELECT id,occurred_at,NULL,NULL,NULL FROM {table};"
+                    : $"SELECT id,started_at,ended_at,{observation ?? "NULL"},duration_ms FROM {table};";
+                using var r = read.ExecuteReader();
+                while (r.Read()) rows.Add((r.GetInt64(0), Time(r.GetString(1)), r.IsDBNull(2) ? null : Time(r.GetString(2)),
+                    r.IsDBNull(3) ? null : Time(r.GetString(3)), r.IsDBNull(4) ? null : r.GetInt64(4)));
+            }
+            foreach (var row in rows)
+            {
+                if (row.Start > observedAt || row.End < row.Start || row.End > observedAt || row.Last < row.Start || row.Last > observedAt || row.Duration < 0)
+                    throw new InvalidDataException("Invalid session timestamps or duration.");
+                if (before && row.Start >= cutoff)
+                {
+                    Command(connection, tx, $"DELETE FROM {table} WHERE id=$id;", row.Id);
+                    omitted++;
+                    continue;
+                }
+                if (point) continue;
+                var end = row.End;
+                if (end is null)
+                {
+                    if (!before || row.Last is null) throw new InvalidDataException("An open session has no confirmed end observation. Restore cannot continue.");
+                    end = row.Last;
+                }
+                var start = row.Start;
+                if (before && end > cutoff) end = cutoff;
+                if (!before && start < cutoff && end > cutoff) start = cutoff;
+                if (start == row.Start && end == row.End) continue;
+                var duration = Math.Max(0, (long)(end!.Value - start).TotalMilliseconds);
+                if (row.Duration is { } existing) duration = Math.Min(existing, duration);
+                using var update = connection.CreateCommand();
+                update.Transaction = tx;
+                update.CommandText = $"UPDATE {table} SET started_at=$start,ended_at=$end,duration_ms=$duration"
+                    + (observation is null ? "" : $",{observation}=$observed")
+                    + (table == "process_runtime_sessions" ? ",first_observed_at=$start" : "")
+                    + (table == "app_runtime_sessions" ? ",shutdown_reason='restore-boundary'" : "")
+                    + " WHERE id=$id;";
+                update.Parameters.AddWithValue("$start", start.ToUniversalTime().ToString("O"));
+                update.Parameters.AddWithValue("$end", end.Value.ToUniversalTime().ToString("O"));
+                update.Parameters.AddWithValue("$duration", duration);
+                var last = row.Last ?? end.Value;
+                if (last < start) last = start;
+                if (last > end.Value) last = end.Value;
+                update.Parameters.AddWithValue("$observed", last.ToUniversalTime().ToString("O"));
+                update.Parameters.AddWithValue("$id", row.Id);
+                update.ExecuteNonQuery();
+                changes++;
+            }
+        }
+        tx.Commit();
+        return changes;
+    }
+
+    private static DateTimeOffset Time(string text)
+    {
+        if (!(text.EndsWith('Z') || text.LastIndexOf('+') > 9 || text.LastIndexOf('-') > 9)
+            || !DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out var value))
+            throw new InvalidDataException("Restore requires timestamps with explicit offsets.");
+        return value;
+    }
+    private static string HashShared(string path)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream));
+    }
+    private static SqliteConnection Open(string path)
+    {
+        var c = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Mode = SqliteOpenMode.ReadWrite, Pooling = false, ForeignKeys = true }.ToString());
+        try { c.Open(); return c; } catch { c.Dispose(); throw; }
+    }
+    private static void Command(SqliteConnection c, SqliteTransaction tx, string sql, long id)
+    {
+        using var command = c.CreateCommand();
+        command.Transaction = tx;
+        command.CommandText = sql;
+        command.Parameters.AddWithValue("$id", id);
+        command.ExecuteNonQuery();
+    }
+}

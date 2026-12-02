@@ -100,6 +100,7 @@
 
             KYS24.DataStorageBootstrapResult storageBootstrap;
             string? developmentSafetyBackupPath = null;
+            var recoveredBeforeBootstrap = false;
             if (developmentOptions is not null)
             {
                 try
@@ -126,7 +127,32 @@
             }
             else
             {
-                storageBootstrap = KYS24.DataStorageBootstrapper.Prepare();
+                try
+                {
+                    // Check the authoritative target before migration/fallback can select another DB.
+                    var state = KYS24.AppDataPaths.TryGetPackagedLocalStateDirectory();
+                    var candidate = state is null ? KYS24.AppDataPaths.DatabasePath : Path.Combine(state, "TimePilot", "timepilot.db");
+                    recoveredBeforeBootstrap = KYS24.KeepLaterLiveRestore.RecoverPending(candidate);
+                    storageBootstrap = KYS24.DataStorageBootstrapper.Prepare();
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show("데이터 위치 또는 복원 복구를 확인할 수 없어 기록을 시작하지 않습니다.\nStorage/restore recovery requires attention before recording can start.\n\n" + ex.Message,
+                        "ActiveLogbook", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+            }
+            try
+            {
+                if (KYS24.KeepLaterLiveRestore.RecoverPending(KYS24.AppDataPaths.DatabasePath) || recoveredBeforeBootstrap)
+                    MessageBox.Show("중단된 복원 작업을 원래 DB로 복구했습니다.\nAn interrupted restore was recovered to the original database.",
+                        "ActiveLogbook", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("복원 복구 상태를 확인할 수 없어 기록을 시작하지 않습니다. 안전 백업과 복구 파일을 보존하세요.\nRecording cannot start until restore recovery is resolved. Retain safety/recovery files.\n\n" + ex.Message,
+                    "ActiveLogbook", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
             }
             var settings = KYS24.AppSettings.LoadDefault();
             var startInTray = KYS24.StartupDisplayModeResolver.ShouldStartInTray(

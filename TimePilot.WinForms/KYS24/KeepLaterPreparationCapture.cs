@@ -14,6 +14,11 @@ internal sealed class KeepLaterPreparationCapture : IDisposable
     private string Backup => Path.Combine(root, "backup.db");
     private string Current => Path.Combine(root, "current.db");
     private string Settings => Path.Combine(root, "settings.json");
+    internal string BackupSnapshot => Backup;
+    internal string CurrentSnapshot => Current;
+    internal string SettingsSnapshot => Settings;
+    internal DateTimeOffset? ReferenceAt => referenceAt;
+    internal DateTimeOffset ObservedAt => observedAt;
 
     private KeepLaterPreparationCapture(string root, DateTimeOffset? referenceAt, DateTimeOffset observedAt, bool backupHasSettings)
     {

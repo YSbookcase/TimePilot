@@ -1,0 +1,104 @@
+using TimePilot.WinForms.KYS24;
+
+namespace TimePilot.WinForms;
+
+public partial class Form1
+{
+    private async Task ApplyKeepLaterRestoreAsync(string zip)
+    {
+        if (isExportRunning || isAutomaticBackupRunning || storage is null || isClosing) return;
+        var en = settings.UiLanguage == UiLanguage.English;
+        using var folder = new FolderBrowserDialog
+        {
+            Description = en ? "Choose a private safety-backup folder outside app storage" : "앱 저장소 외부의 개인 안전 백업 폴더를 선택하세요",
+            UseDescriptionForTitle = true
+        };
+        if (folder.ShowDialog(this) != DialogResult.OK) return;
+        try { BackupRemovalPreparation.ForCurrentApp().ValidateDestination(Path.Combine(folder.SelectedPath, "keep-later-safety-" + Guid.NewGuid().ToString("N") + ".zip")); }
+        catch (Exception ex)
+        {
+            CenteredMessageDialog.Show(this, ex.Message, en ? "Safety backup folder" : "안전 백업 폴더", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        if (CenteredMessageDialog.Show(this, en
+            ? "Recording will pause while the result is built and reviewed. Applying requires another confirmation. Current settings will be kept. Continue?"
+            : "결과 생성·검토가 끝날 때까지 기록을 중지합니다. 실제 적용은 다음 확인 화면에서 별도로 승인합니다. 현재 설정은 유지합니다. 계속할까요?",
+            en ? "Keep-later restore" : "이후 기록 유지 복원", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+        var parent = folder.SelectedPath;
+        var sessionsEnded = false;
+        var recoveryUncertain = false;
+        KeepLaterPreparationCapture? capture = null;
+        isRestorePreparationRunning = true;
+        var wasEnabled = Enabled;
+        Enabled = false;
+        viewRefreshGeneration.Invalidate();
+        try
+        {
+            SetExportRunning(true, en ? "Pausing recording and building restore result..." : "기록 중지 후 복원 결과 생성 중...");
+            sampleTimer.Stop();
+            var deadline = DateTimeOffset.UtcNow.AddSeconds(15);
+            while (isProcessRuntimeSampleRunning || isViewRefreshRunning)
+            {
+                if (DateTimeOffset.UtcNow > deadline) throw new TimeoutException(en ? "Background reads or process sampling are still busy. Retry later." : "백그라운드 조회 또는 프로세스 기록 처리가 아직 진행 중입니다. 나중에 다시 시도하세요.");
+                await Task.Delay(50);
+            }
+            if (isClosing) return;
+            sessionsEnded = true;
+            EndCurrentTrackingSessions(DateTimeOffset.UtcNow, "keep-later-restore");
+            CloseKeepLaterStorage();
+            var originalHash = await Task.Run(() => KeepLaterLiveRestore.Seal(AppDataPaths.DatabasePath));
+            capture = await Task.Run(() => KeepLaterPreparationCapture.Capture(zip, AppDataPaths.DatabasePath, AppDataPaths.SettingsPath, DateTimeOffset.UtcNow));
+            var package = await Task.Run(() => KeepLaterLivePackage.Create(capture, originalHash, parent));
+            // Show a normal cursor for the explicit decision while data operations remain locked.
+            isExportRunning = false;
+            UpdateWaitCursor();
+            using var review = new KeepLaterLiveReviewForm(package, settings.UiLanguage);
+            if (review.ShowDialog(this) != DialogResult.OK) return;
+            if (isClosing) return;
+            SetExportRunning(true, en ? "Applying and reopening restored data..." : "복원 적용 및 데이터 재시작 중...");
+            await KeepLaterLiveRestore.ApplyAsync(package, AppDataPaths.DatabasePath, AppDataPaths.SettingsPath,
+                () => { if (!isClosing) ReinitializeStorageAfterDataRestore(DateTimeOffset.UtcNow); return Task.CompletedTask; }, CloseKeepLaterStorage);
+            if (storage is not null && !isClosing) sampleTimer.Start();
+            CenteredMessageDialog.Show(this,
+                (en ? "Keep-later restore completed. Safety backup:\r\n" : "이후 기록 유지 복원이 완료됐습니다. 안전 백업:\r\n") + package.SafetyPath,
+                review.Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            recoveryUncertain = ex is KeepLaterRecoveryException;
+            if (storage is not null && !isClosing) sampleTimer.Start();
+            CenteredMessageDialog.Show(this, (en ? "Keep-later restore did not complete.\r\n" : "이후 기록 유지 복원을 완료하지 못했습니다.\r\n") + ex.Message,
+                en ? "Restore result" : "복원 결과", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        finally
+        {
+            capture?.Dispose();
+            if (sessionsEnded && storage is null && !recoveryUncertain && !isClosing)
+            {
+                try { ReinitializeStorageAfterDataRestore(DateTimeOffset.UtcNow, afterRestore: false); }
+                catch (Exception ex)
+                {
+                    CloseKeepLaterStorage();
+                    CenteredMessageDialog.Show(this, (en ? "Recording could not resume. Close the app and retain safety files.\r\n" : "기록을 재개하지 못했습니다. 앱을 종료하고 안전 백업을 보존하세요.\r\n") + ex.Message,
+                        "ActiveLogbook", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            }
+            if (storage is not null && !isClosing) sampleTimer.Start();
+            isRestorePreparationRunning = false;
+            SetExportRunning(false, null);
+            viewRefreshCache.InvalidateCategoryDependentViews();
+            viewRefreshGeneration.Invalidate();
+            if (!IsDisposed) Enabled = wasEnabled;
+            if (storage is not null && !isClosing) RefreshViews(DateTimeOffset.UtcNow);
+        }
+    }
+
+    private void CloseKeepLaterStorage()
+    {
+        storage?.Dispose();
+        storage = null;
+        foregroundSessionTracker = null;
+        idleSessionTracker = null;
+        processRuntimeSessionTracker = null;
+    }
+}

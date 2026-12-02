@@ -1,5 +1,9 @@
 # Keep-Later Snapshot Review UI (#346, Phase 5)
 
+Historical preparation scope: [live keep-later restore](KEEP_LATER_LIVE_RESTORE.md)
+now supplies a separate actual apply flow. This offline verification action still
+does not replace live data.
+
 ## Scope
 
 The restore chooser now exposes **Capture snapshot for verification**. It is

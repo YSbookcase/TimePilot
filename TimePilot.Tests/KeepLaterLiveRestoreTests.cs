@@ -1,0 +1,209 @@
+using System.IO.Compression;
+using System.Text.Json;
+using Microsoft.Data.Sqlite;
+using TimePilot.WinForms.KYS24;
+using Xunit;
+
+namespace TimePilot.Tests;
+
+public sealed class KeepLaterLiveRestoreTests
+{
+    internal static KeepLaterLivePackage Package(CategoryImportFixture f)
+    {
+        f.BuildZip();
+        using (var zip = ZipFile.Open(f.Zip, ZipArchiveMode.Update))
+        using (var writer = new StreamWriter(zip.CreateEntry("metadata.json").Open()))
+            writer.Write(JsonSerializer.Serialize(new DataBackupMetadata(1, f.Now.AddHours(1), f.Now.AddHours(1), "synthetic")));
+        var hash = KeepLaterLiveRestore.Seal(f.TargetDb);
+        using var capture = KeepLaterPreparationCapture.Capture(f.Zip, f.TargetDb, f.Settings, f.Now.AddDays(1));
+        return KeepLaterLivePackage.Create(capture, hash, Path.Combine(f.Root, "safety"));
+    }
+
+    private static object? Scalar(string path, string sql)
+    {
+        using var c = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString());
+        c.Open();
+        using var command = c.CreateCommand();
+        command.CommandText = sql;
+        return command.ExecuteScalar();
+    }
+
+    [Fact]
+    public async Task AppliesActualTargetAndKeepsSettingsAndVerifiedRollback()
+    {
+        using var f = new CategoryImportFixture();
+        KeepLaterStagingBuilderTests.Populate(f);
+        var package = Package(f);
+        var before = f.Hash(f.TargetDb);
+        var settings = f.Hash(f.Settings);
+        var reopened = false;
+        await KeepLaterLiveRestore.ApplyAsync(package, f.TargetDb, f.Settings, () =>
+        {
+            Assert.Equal(2L, Scalar(f.TargetDb, "SELECT COUNT(*) FROM foreground_sessions;"));
+            reopened = true;
+            return Task.CompletedTask;
+        }, () => { });
+        Assert.True(reopened);
+        Assert.Equal(package.ResultHash, f.Hash(f.TargetDb));
+        Assert.Equal(settings, f.Hash(f.Settings));
+        var receipt = JsonSerializer.Deserialize<KeepLaterSwapReceipt>(File.ReadAllText(f.TargetDb + ".keep-later.json"))!;
+        Assert.Equal("Committed", receipt.State);
+        Assert.Equal(before, f.Hash(Path.Combine(Path.GetDirectoryName(f.TargetDb)!, receipt.RollbackFile)));
+        Assert.False(KeepLaterLiveRestore.RecoverPending(f.TargetDb));
+        Assert.True(new DataBackupService(f.Root).InspectBackup(package.SafetyPath).HasSettings);
+    }
+
+    [Fact]
+    public async Task ReopenFailureRestoresOriginalBytesAndReopensOriginal()
+    {
+        using var f = new CategoryImportFixture();
+        KeepLaterStagingBuilderTests.Populate(f);
+        var package = Package(f);
+        var calls = 0;
+        var closeCalls = 0;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => KeepLaterLiveRestore.ApplyAsync(package, f.TargetDb, f.Settings,
+            () => ++calls == 1 ? Task.FromException(new IOException("Synthetic reopen failure")) : Task.CompletedTask, () => closeCalls++));
+        Assert.Equal(2, calls);
+        Assert.Equal(1, closeCalls);
+        Assert.Equal(package.SourceHash, f.Hash(f.TargetDb));
+        Assert.False(KeepLaterLiveRestore.RecoverPending(f.TargetDb));
+    }
+
+    [Fact]
+    public async Task RecoveryFailureBlocksFutureStartupAndRetainsEvidence()
+    {
+        using var f = new CategoryImportFixture();
+        var package = Package(f);
+        await Assert.ThrowsAsync<KeepLaterRecoveryException>(() => KeepLaterLiveRestore.ApplyAsync(package, f.TargetDb, f.Settings,
+            () => Task.FromException(new IOException("Always fails")), () => { }));
+        Assert.Throws<InvalidDataException>(() => KeepLaterLiveRestore.RecoverPending(f.TargetDb));
+        Assert.True(File.Exists(package.SafetyPath));
+    }
+
+    [Theory]
+    [InlineData("database")]
+    [InlineData("settings")]
+    [InlineData("result")]
+    [InlineData("safety")]
+    public async Task ChangedEvidenceCannotReplaceTarget(string part)
+    {
+        using var f = new CategoryImportFixture();
+        var package = Package(f);
+        var path = part switch { "settings" => f.Settings, "result" => package.ResultPath, "safety" => package.SafetyPath, _ => f.TargetDb };
+        File.AppendAllText(path, "changed");
+        var before = f.Hash(f.TargetDb);
+        await Assert.ThrowsAnyAsync<Exception>(() => KeepLaterLiveRestore.ApplyAsync(package, f.TargetDb, f.Settings, () => Task.CompletedTask, () => { }));
+        Assert.Equal(before, f.Hash(f.TargetDb));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void InterruptedSwapRestoresOriginalOnlyWhenEvidenceMatches(bool unexpected)
+    {
+        using var f = new CategoryImportFixture();
+        KeepLaterStagingBuilderTests.Populate(f);
+        var package = Package(f);
+        var name = Path.GetFileName(f.TargetDb) + ".keep-later-rollback-" + Guid.NewGuid().ToString("N") + ".db";
+        var incoming = Path.Combine(f.Root, "incoming.db");
+        File.Copy(package.ResultPath, incoming);
+        File.Replace(incoming, f.TargetDb, Path.Combine(Path.GetDirectoryName(f.TargetDb)!, name));
+        File.WriteAllText(f.TargetDb + ".keep-later.json", JsonSerializer.Serialize(new KeepLaterSwapReceipt(1, "Installing", package.SourceHash, package.ResultHash, name)));
+        if (unexpected)
+        {
+            f.Execute(f.TargetDb, "UPDATE apps SET user_alias='unexpected';");
+            var before = f.Hash(f.TargetDb);
+            Assert.Throws<InvalidDataException>(() => KeepLaterLiveRestore.RecoverPending(f.TargetDb));
+            Assert.Equal(before, f.Hash(f.TargetDb));
+        }
+        else
+        {
+            Assert.True(KeepLaterLiveRestore.RecoverPending(f.TargetDb));
+            Assert.Equal(package.SourceHash, f.Hash(f.TargetDb));
+            Assert.False(KeepLaterLiveRestore.RecoverPending(f.TargetDb));
+        }
+    }
+
+    [Fact]
+    public void CrossingAndObservedOpenBackupSessionsAreClippedOnCopiesOnly()
+    {
+        using var f = new CategoryImportFixture();
+        KeepLaterStagingBuilderTests.Populate(f);
+        f.Execute(f.SourceDb, "UPDATE foreground_sessions SET ended_at=NULL,last_observed_at='2026-11-22T00:30:00Z';");
+        f.Execute(f.TargetDb, "UPDATE foreground_sessions SET started_at='2026-11-22T00:30:00Z',ended_at='2026-11-22T02:00:00Z',duration_ms=5400000;");
+        var backupBefore = f.Hash(f.SourceDb);
+        var package = Package(f);
+        Assert.Equal(2, package.AdjustedSessions);
+        Assert.Empty(package.Preparation.Blockers);
+        Assert.Equal(backupBefore, f.Hash(f.SourceDb));
+        Assert.Equal("2026-11-22T01:00:00.0000000+00:00", Scalar(package.ResultPath, "SELECT started_at FROM foreground_sessions ORDER BY id DESC LIMIT 1;"));
+        Assert.Equal(3600000L, Scalar(package.ResultPath, "SELECT duration_ms FROM foreground_sessions ORDER BY id DESC LIMIT 1;"));
+    }
+
+    [Fact]
+    public async Task ReopenFailureAfterPartialWritesStillRestoresOriginal()
+    {
+        using var f = new CategoryImportFixture();
+        var package = Package(f);
+        var calls = 0;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => KeepLaterLiveRestore.ApplyAsync(package, f.TargetDb, f.Settings,
+            () =>
+            {
+                if (++calls > 1) return Task.CompletedTask;
+                f.Execute(f.TargetDb, "INSERT INTO system_events(event_type,occurred_at) VALUES('partial','2026-11-22T05:00:00Z');");
+                return Task.FromException(new IOException("Failure after initialization writes"));
+            }, () => { }));
+        Assert.Equal(package.SourceHash, f.Hash(f.TargetDb));
+    }
+
+    [Fact]
+    public void RuntimeParentsRemainValidAfterClippingAndAfterCutoffBackupEventsAreReported()
+    {
+        using var f = new CategoryImportFixture();
+        KeepLaterStagingBuilderTests.Populate(f);
+        f.Execute(f.SourceDb, "UPDATE app_runtime_sessions SET ended_at=NULL; INSERT INTO system_events(event_type,occurred_at) VALUES('after','2026-11-22T02:00:00Z');");
+        f.Execute(f.TargetDb, "UPDATE app_runtime_sessions SET started_at='2026-11-22T00:30:00Z',duration_ms=5400000;");
+        var package = Package(f);
+        Assert.Equal(2, package.AdjustedSessions);
+        Assert.Equal(1, package.OmittedBackupRecords);
+        Assert.Equal(2L, Scalar(package.ResultPath, "SELECT COUNT(*) FROM app_runtime_sessions WHERE shutdown_reason='restore-boundary';"));
+        Assert.Null(Scalar(package.ResultPath, "PRAGMA foreign_key_check;"));
+    }
+
+    [Fact]
+    public void ReceiptBeforeRenameIsRecoveredWithoutChangingOriginalAndTraversalIsRejected()
+    {
+        using var f = new CategoryImportFixture();
+        var package = Package(f);
+        var receipt = new KeepLaterSwapReceipt(1, "Installing", package.SourceHash, package.ResultHash,
+            Path.GetFileName(f.TargetDb) + ".keep-later-rollback-" + Guid.NewGuid().ToString("N") + ".db");
+        File.WriteAllText(f.TargetDb + ".keep-later.json", JsonSerializer.Serialize(receipt));
+        Assert.True(KeepLaterLiveRestore.RecoverPending(f.TargetDb));
+        Assert.Equal(package.SourceHash, f.Hash(f.TargetDb));
+        File.WriteAllText(f.TargetDb + ".keep-later.json", JsonSerializer.Serialize(receipt with { RollbackFile = "../victim.db" }));
+        Assert.Throws<InvalidDataException>(() => KeepLaterLiveRestore.RecoverPending(f.TargetDb));
+        Assert.Equal(package.SourceHash, f.Hash(f.TargetDb));
+    }
+
+    [Fact]
+    public async Task LockedTargetDoesNotReplaceOrLeaveAnInstallingReceipt()
+    {
+        using var f = new CategoryImportFixture();
+        var package = Package(f);
+        using (var locked = new FileStream(f.TargetDb, FileMode.Open, FileAccess.Read, FileShare.Read))
+            await Assert.ThrowsAnyAsync<Exception>(() => KeepLaterLiveRestore.ApplyAsync(package, f.TargetDb, f.Settings, () => Task.CompletedTask, () => { }));
+        Assert.Equal(package.SourceHash, f.Hash(f.TargetDb));
+        Assert.False(KeepLaterLiveRestore.RecoverPending(f.TargetDb));
+        Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(f.TargetDb)!, "keep-later-incoming-*"));
+    }
+
+    [Fact]
+    public void UnobservedOpenBackupSessionCannotBeInferred()
+    {
+        using var f = new CategoryImportFixture();
+        f.Execute(f.SourceDb, "INSERT INTO idle_sessions(started_at,threshold_ms) VALUES('2026-11-22T00:00:00Z',60000);");
+        var original = f.Hash(f.TargetDb);
+        Assert.Throws<InvalidDataException>(() => Package(f));
+        Assert.Equal(original, f.Hash(f.TargetDb));
+    }
+}
