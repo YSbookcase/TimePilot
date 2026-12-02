@@ -17,6 +17,7 @@ namespace TimePilot.WinForms
                 || isBackupRemovalOpen
                 || isCategoryTransferOpen
                 || isExportRunning
+                || isRestorePreparationRunning
                 || !settings.AutomaticBackupEnabled
                 || string.IsNullOrWhiteSpace(settings.AutomaticBackupDirectory))
             {

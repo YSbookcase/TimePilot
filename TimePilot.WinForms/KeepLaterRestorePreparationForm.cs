@@ -7,10 +7,17 @@ internal sealed class KeepLaterRestorePreparationForm : Form
     private KeepLaterRestorePreparation plan;
     private readonly bool english;
     private readonly TextBox details = new();
+    private readonly Button build = new() { Name = "createRestoreWorkspace", AutoSize = true };
+    private readonly TextBox status = new() { Name = "restoreWorkspaceStatus", Multiline = true, ReadOnly = true, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Vertical };
+    private readonly Func<KeepLaterRestorePreparation, CancellationToken, IProgress<RestoreWorkspaceState>, Task<string>>? builder;
+    private CancellationTokenSource? cancellation;
+    private ComboBox choice = null!;
 
-    internal KeepLaterRestorePreparationForm(KeepLaterRestorePreparation preparation, UiLanguage language)
+    internal KeepLaterRestorePreparationForm(KeepLaterRestorePreparation preparation, UiLanguage language,
+        Func<KeepLaterRestorePreparation, CancellationToken, IProgress<RestoreWorkspaceState>, Task<string>>? builder = null)
     {
         plan = preparation;
+        this.builder = builder;
         english = language == UiLanguage.English;
         Text = english ? "Restore preparation: no data changes" : "복원 적용 준비: 데이터 변경 없음";
         Name = nameof(KeepLaterRestorePreparationForm);
@@ -21,18 +28,21 @@ internal sealed class KeepLaterRestorePreparationForm : Form
         ShowIcon = false;
         ShowInTaskbar = false;
         MinimizeBox = false;
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), ColumnCount = 1, RowCount = 4 };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), ColumnCount = 1, RowCount = 5 };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, builder is null ? 0 : 66));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
-        layout.Controls.Add(new Label { Dock = DockStyle.Fill, Text = english
+        layout.Controls.Add(new Label { Dock = DockStyle.Fill, Text = builder is not null
+            ? (english ? "Frozen snapshot review. Only a separate safety backup and result DB can be created. Current recording has resumed; this is not permission to replace live data."
+                : "확보한 스냅샷을 점검합니다. 별도 안전 백업과 결과 DB만 생성할 수 있습니다. 현재 기록은 재개되었으며 실제 데이터 교체 승인이 아닙니다.") : english
             ? "Preparation only. This checks mapping candidates and unresolved policies, not a validated output database. No restore, backup or settings save runs here."
             : "적용 준비 점검만 수행합니다. 연결 후보와 미해결 정책을 확인하며 완성된 복원 DB는 만들지 않습니다. 복원·백업·설정 저장은 실행하지 않습니다." }, 0, 0);
         var options = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
         options.Controls.Add(new Label { AutoSize = true, Text = english ? "Settings in proposed plan" : "계획의 설정 기준", Margin = new Padding(0, 6, 8, 0) });
-        var choice = new ComboBox { Name = "restoreSettingsChoice", DropDownStyle = ComboBoxStyle.DropDownList, Width = 420 };
+        choice = new ComboBox { Name = "restoreSettingsChoice", DropDownStyle = ComboBoxStyle.DropDownList, Width = 420 };
         choice.Items.AddRange(english ? new object[] { "Not selected", "Keep current settings", "Use backup settings (validation pending)" }
             : new object[] { "미선택", "현재 설정 유지", "백업 설정 사용 (검증 미완료)" });
         choice.SelectedIndex = (int)plan.SettingsChoice;
@@ -46,19 +56,75 @@ internal sealed class KeepLaterRestorePreparationForm : Form
         details.ScrollBars = ScrollBars.Both;
         details.WordWrap = false;
         layout.Controls.Add(details, 0, 2);
+        status.Visible = builder is not null;
+        layout.Controls.Add(status, 0, 3);
         var footer = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft };
         var close = new Button { Name = "closePreparation", Text = english ? "Close" : "닫기", Size = new Size(90, 30), DialogResult = DialogResult.Cancel };
         footer.Controls.Add(close);
-        layout.Controls.Add(footer, 0, 3);
+        if (builder is not null)
+        {
+            build.Text = english ? "Create verification result..." : "검증용 결과 만들기...";
+            build.Click += async (_, _) => await BuildWorkspaceAsync(() => CenteredMessageDialog.Show(this,
+                english ? "Create a separate result and safety ZIP from these snapshots? They contain private activity data. The running database will not be replaced."
+                    : "이 스냅샷으로 별도 결과와 안전 백업 ZIP을 만들까요? 개인 활동 데이터가 포함됩니다. 사용 중인 DB는 교체하지 않습니다.",
+                Text, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) == DialogResult.OK);
+            footer.Controls.Add(build);
+        }
+        layout.Controls.Add(footer, 0, 4);
         Controls.Add(layout);
         AcceptButton = close;
         CancelButton = close;
         ActiveControl = close;
         RefreshDetails();
+        FormClosing += (_, e) =>
+        {
+            if (cancellation is null) return;
+            e.Cancel = true;
+            cancellation.Cancel();
+            status.Text = english ? "Cancellation requested. Waiting for the current stage to finish..." : "취소 요청됨. 현재 단계가 끝날 때까지 기다리는 중...";
+        };
+    }
+
+    internal async Task BuildWorkspaceAsync(Func<bool> confirm)
+    {
+        if (builder is null || cancellation is not null || plan.HasUnresolvedIssues || !confirm()) return;
+        using var tokenSource = new CancellationTokenSource();
+        cancellation = tokenSource;
+        build.Enabled = false;
+        choice.Enabled = false;
+        var completed = false;
+        try
+        {
+            status.Text = english ? "Creating verification workspace..." : "검증 작업 폴더 생성 중...";
+            var progress = new Progress<RestoreWorkspaceState>(state =>
+            {
+                if (!IsDisposed && cancellation == tokenSource && !tokenSource.IsCancellationRequested)
+                    status.Text = (english, state) switch
+                    {
+                        (false, RestoreWorkspaceState.Preparing) => "스냅샷과 설정 검증 중...",
+                        (false, RestoreWorkspaceState.SafetyVerified) => "안전 백업 검증 완료. 결과 DB 생성·검증 중...",
+                        (false, RestoreWorkspaceState.Ready) => "결과 검증 완료...",
+                        _ => state.ToString()
+                    };
+            });
+            var path = await builder(plan, tokenSource.Token, progress);
+            status.Text = english ? $"Verification completed. Live data was not replaced.\r\n{path}"
+                : $"검증 완료. 실제 데이터는 교체하지 않았습니다.\r\n{path}";
+            completed = true;
+        }
+        catch (OperationCanceledException ex) { status.Text = (english ? "Cancelled; live data was not replaced." : "취소됨. 실제 데이터는 교체하지 않았습니다.") + "\r\n" + ex.Data["RestoreWorkspacePath"]; }
+        catch (Exception ex) { status.Text = (english ? "Verification failed: " : "검증 실패: ") + ex.Message + "\r\n" + ex.Data["RestoreWorkspacePath"]; }
+        finally
+        {
+            cancellation = null;
+            choice.Enabled = !completed;
+            build.Enabled = !completed && !plan.HasUnresolvedIssues;
+        }
     }
 
     private void RefreshDetails()
     {
+        build.Enabled = builder is not null && cancellation is null && !plan.HasUnresolvedIssues;
         var lines = new List<string>
         {
             english ? $"Unresolved issues: {plan.Blockers.Count} (no apply action in this phase)" : $"미해결 차단 사유: {plan.Blockers.Count}개 (이 단계는 적용 불가)",

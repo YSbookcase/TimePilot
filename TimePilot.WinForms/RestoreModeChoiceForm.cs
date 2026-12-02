@@ -8,6 +8,9 @@ namespace TimePilot.WinForms
         private readonly UiLanguage language;
         private readonly Func<IProgress<RestoreAnalysisProgress>, DataBackupDetailedComparison?>? detailedComparisonLoader;
         private readonly Func<bool> confirmReanalysis;
+        private readonly Func<Form, Task>? prepareFrozen;
+        private readonly Button frozenPreparationButton = new();
+        private bool isPreparingFrozen;
         private DataBackupRestorePlan plan;
         private readonly Label planLabel = new();
         private Label? keepLaterDescriptionLabel;
@@ -27,11 +30,13 @@ namespace TimePilot.WinForms
             UiLanguage language,
             DataBackupRestorePlan plan,
             Func<IProgress<RestoreAnalysisProgress>, DataBackupDetailedComparison?>? detailedComparisonLoader = null,
-            Func<bool>? confirmReanalysis = null)
+            Func<bool>? confirmReanalysis = null,
+            Func<Form, Task>? prepareFrozen = null)
         {
             isEnglish = language == UiLanguage.English;
             this.language = language;
             this.plan = plan;
+            this.prepareFrozen = prepareFrozen;
             this.detailedComparisonLoader = detailedComparisonLoader;
             this.confirmReanalysis = confirmReanalysis ?? (() => CenteredMessageDialog.Show(this,
                 isEnglish
@@ -54,7 +59,7 @@ namespace TimePilot.WinForms
             MinimizeBox = false;
             ShowIcon = false;
             ShowInTaskbar = false;
-            ClientSize = new Size(760, 670);
+            ClientSize = new Size(760, prepareFrozen is null ? 670 : 710);
 
             var root = new TableLayoutPanel
             {
@@ -67,7 +72,7 @@ namespace TimePilot.WinForms
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 270));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 64));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, prepareFrozen is null ? 64 : 104));
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
             var titleLabel = new Label
@@ -165,17 +170,19 @@ namespace TimePilot.WinForms
             buttonPanel.Controls.Add(detailedAnalysisButton);
             buttonPanel.Controls.Add(keepLaterPreviewButton);
 
-            AcceptButton = continueButton;
+            AcceptButton = prepareFrozen is null ? continueButton : cancelButton;
+            if (prepareFrozen is not null) Shown += (_, _) => cancelButton.Focus();
             CancelButton = cancelButton;
 
             root.Controls.Add(titleLabel, 0, 0);
             root.Controls.Add(planLabel, 0, 1);
             root.Controls.Add(modesPanel, 0, 2);
             root.Controls.Add(warningLabel, 0, 3);
-            var analysisPanel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
+            var analysisPanel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 };
             analysisPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             analysisPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
             analysisPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            analysisPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, prepareFrozen is null ? 0 : 36));
             analysisStatusLabel.Name = "restoreAnalysisStatus";
             analysisStatusLabel.Dock = DockStyle.Fill;
             analysisStatusLabel.Text = isEnglish ? "Select Detailed analysis to compare records. No data will be changed."
@@ -187,6 +194,14 @@ namespace TimePilot.WinForms
             analysisProgressBar.Visible = false;
             analysisPanel.Controls.Add(analysisStatusLabel, 0, 0);
             analysisPanel.Controls.Add(analysisProgressBar, 0, 1);
+            if (prepareFrozen is not null)
+            {
+                frozenPreparationButton.Name = "prepareFrozenRestore";
+                frozenPreparationButton.Text = isEnglish ? "Capture snapshot for verification..." : "기록 일시 중지 후 검증용 스냅샷 확보...";
+                frozenPreparationButton.AutoSize = true;
+                frozenPreparationButton.Click += async (_, _) => await PrepareFrozenAsync();
+                analysisPanel.Controls.Add(frozenPreparationButton, 0, 2);
+            }
             root.Controls.Add(analysisPanel, 0, 4);
             root.Controls.Add(buttonPanel, 0, 5);
             Controls.Add(root);
@@ -322,7 +337,7 @@ namespace TimePilot.WinForms
 
         internal async Task AnalyzeAsync()
         {
-            if (detailedComparisonLoader is null || isAnalyzing || isConfirmingReanalysis)
+            if (detailedComparisonLoader is null || isAnalyzing || isPreparingFrozen || isConfirmingReanalysis)
                 return;
 
             if (plan.DetailedComparison is not null)
@@ -342,6 +357,7 @@ namespace TimePilot.WinForms
             cancelButton.Enabled = false;
             keepLaterPreviewButton.Enabled = false;
             detailedAnalysisButton.Enabled = false;
+            frozenPreparationButton.Enabled = false;
             detailedAnalysisButton.Text = isEnglish ? "Analyzing..." : "분석 중...";
             analysisProgressBar.Visible = true;
             analysisProgressBar.Style = ProgressBarStyle.Marquee;
@@ -389,6 +405,36 @@ namespace TimePilot.WinForms
                     continueButton.Enabled = true;
                     cancelButton.Enabled = true;
                     keepLaterPreviewButton.Enabled = plan.DetailedComparison?.KeepLaterPreview is not null;
+                    frozenPreparationButton.Enabled = true;
+                }
+            }
+        }
+
+        internal async Task PrepareFrozenAsync()
+        {
+            if (prepareFrozen is null || isAnalyzing || isPreparingFrozen || isConfirmingReanalysis) return;
+            isPreparingFrozen = true;
+            continueButton.Enabled = cancelButton.Enabled = detailedAnalysisButton.Enabled = keepLaterPreviewButton.Enabled = frozenPreparationButton.Enabled = false;
+            analysisProgressBar.Style = ProgressBarStyle.Marquee;
+            analysisProgressBar.Visible = true;
+            analysisStatusLabel.Text = isEnglish ? "Capturing and checking a separate snapshot. No restore will be applied."
+                : "별도 스냅샷 확보·점검 중입니다. 실제 복원은 적용하지 않습니다.";
+            try { await prepareFrozen(this); }
+            finally
+            {
+                isPreparingFrozen = false;
+                if (!IsDisposed)
+                {
+                    analysisProgressBar.Visible = false;
+                    // Recording may have advanced; old overlap analysis must not appear fresh.
+                    plan = plan with { DetailedComparison = null };
+                    detailedAnalysisAttempted = false;
+                    RefreshPlanText();
+                    detailedAnalysisButton.Text = AnalysisButtonText();
+                    detailedAnalysisButton.Enabled = detailedComparisonLoader is not null;
+                    continueButton.Enabled = cancelButton.Enabled = frozenPreparationButton.Enabled = true;
+                    analysisStatusLabel.Text = isEnglish ? "Snapshot review closed. No restore was applied. Analyze again for current records."
+                        : "스냅샷 점검이 닫혔습니다. 복원은 적용하지 않았습니다. 현재 기록은 다시 분석하세요.";
                 }
             }
         }
@@ -430,7 +476,7 @@ namespace TimePilot.WinForms
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
-            if (isAnalyzing && e.CloseReason is CloseReason.UserClosing or CloseReason.FormOwnerClosing) e.Cancel = true;
+            if ((isAnalyzing || isPreparingFrozen) && e.CloseReason is CloseReason.UserClosing or CloseReason.FormOwnerClosing) e.Cancel = true;
             base.OnFormClosing(e);
         }
 

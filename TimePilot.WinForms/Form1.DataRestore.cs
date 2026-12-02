@@ -4,7 +4,7 @@ namespace TimePilot.WinForms
     {
         private async void OnRestoreDataBackupMenuItemClick(object? sender, EventArgs e)
         {
-            if (isExportRunning)
+            if (isExportRunning || isAutomaticBackupRunning || storage is null)
                 return;
 
             using var dialog = new OpenFileDialog
@@ -46,7 +46,8 @@ namespace TimePilot.WinForms
             using var restoreModeChoiceForm = new RestoreModeChoiceForm(
                 settings.UiLanguage,
                 plan,
-                progress => service.InspectBackupDetailedComparison(dialog.FileName, progress: progress));
+                progress => service.InspectBackupDetailedComparison(dialog.FileName, progress: progress),
+                prepareFrozen: owner => ReviewFrozenRestoreAsync(owner, dialog.FileName));
             restoreModeChoiceForm.Icon = Icon;
             if (restoreModeChoiceForm.ShowDialog(this) != DialogResult.OK
                 || restoreModeChoiceForm.Choice != RestoreModeChoice.FullReplace)
@@ -169,7 +170,7 @@ namespace TimePilot.WinForms
             processRuntimeSessionTracker = null;
         }
 
-        private void ReinitializeStorageAfterDataRestore(DateTimeOffset startedAt)
+        private void ReinitializeStorageAfterDataRestore(DateTimeOffset startedAt, bool afterRestore = true)
         {
             settings = AppSettings.LoadDefault();
             UiText.UseLanguage(settings.UiLanguage);
@@ -191,7 +192,7 @@ namespace TimePilot.WinForms
                 Application.ProductVersion);
             RecordWindowsSystemEvent(
                 "timepilot-start",
-                "ApplicationRestartedAfterRestore");
+                afterRestore ? "ApplicationRestartedAfterRestore" : "ApplicationResumedAfterRestorePreparation");
             lastProcessRuntimeSampleAt = null;
             lastSampleTickAt = null;
             selectedRuntimeAppId = null;

@@ -404,7 +404,7 @@ namespace TimePilot.WinForms.KYS24
             }
         }
 
-        private static void CreateDatabaseSnapshot(string sourcePath, string destinationPath)
+        internal static void CreateDatabaseSnapshot(string sourcePath, string destinationPath)
         {
             using var source = OpenReadOnlyConnection(sourcePath);
             using var destination = new SqliteConnection(new SqliteConnectionStringBuilder
@@ -643,7 +643,7 @@ namespace TimePilot.WinForms.KYS24
             });
         }
 
-        private static DateTimeOffset? ReadMetadataCreatedAt(ZipArchive archive)
+        internal static DateTimeOffset? ReadMetadataCreatedAt(ZipArchive archive)
         {
             var entry = archive.GetEntry(MetadataEntryName);
             if (entry is null)
