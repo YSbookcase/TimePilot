@@ -8,6 +8,33 @@ namespace TimePilot.Tests;
 
 public sealed class KeepLaterLiveRestoreTests
 {
+    [Fact]
+    public async Task UpgradedAppsWithoutCategoryConstraintsCanBeRestored()
+    {
+        using var f = new CategoryImportFixture(legacyApps: true);
+        KeepLaterStagingBuilderTests.Populate(f);
+        f.Execute(f.TargetDb, "UPDATE apps SET recommended_category_id=primary_category_id;");
+        Assert.Equal(0L, Scalar(f.TargetDb, "SELECT count(*) FROM pragma_foreign_key_list('apps');"));
+        var package = Package(f);
+        await KeepLaterLiveRestore.ApplyAsync(package, f.TargetDb, f.Settings, () => Task.CompletedTask, () => { });
+        Assert.Equal("Current custom", Scalar(f.TargetDb, "SELECT c.name FROM apps a JOIN app_categories c ON c.id=a.recommended_category_id WHERE a.process_name='current-app';"));
+        Assert.Equal(2L, Scalar(f.TargetDb, "SELECT COUNT(*) FROM foreground_sessions;"));
+    }
+
+    [Theory]
+    [InlineData("primary_category_id", "999999")]
+    [InlineData("recommended_category_id", "999999")]
+    [InlineData("recommended_category_id", "'invalid'")]
+    public void LegacyAppsStillRejectInvalidCategoryReferences(string column, string value)
+    {
+        using var f = new CategoryImportFixture(legacyApps: true);
+        KeepLaterStagingBuilderTests.Populate(f);
+        f.Execute(f.TargetDb, $"UPDATE apps SET {column}={value};");
+        var before = f.Hash(f.TargetDb);
+        Assert.Throws<InvalidDataException>(() => Package(f));
+        Assert.Equal(before, f.Hash(f.TargetDb));
+    }
+
     internal static KeepLaterLivePackage Package(CategoryImportFixture f)
     {
         f.BuildZip();

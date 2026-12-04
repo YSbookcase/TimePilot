@@ -42,6 +42,11 @@ restore is not silently performed.
   review; new current identities are retained. The existing user-assignment
   conflict blocker is not bypassed.
 
+An upgraded `apps` table may lack one or both category foreign-key declarations
+because historical upgrades added those columns without `REFERENCES`. Both
+category references are still validated against actual category rows in the input
+and generated result. Other unexpected foreign-key declarations remain blocked.
+
 Raw current snapshots and original settings are retained independently of the
 normalized copies. `policy.json` records the boundary policy, counts, plan hash
 and diagnostics. The mandatory verified safety ZIP covers the unnormalized

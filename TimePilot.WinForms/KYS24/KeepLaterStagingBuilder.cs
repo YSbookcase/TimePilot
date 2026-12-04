@@ -249,8 +249,13 @@ internal static class KeepLaterStagingBuilder
                     throw new InvalidDataException("Unsupported foreign key behavior.");
                 actual.Add($"{reader.GetString(3)}:{reader.GetString(2)}:{reader.GetString(4)}");
             }
-            if (!actual.Order().SequenceEqual(expected.Order())) throw new InvalidDataException($"Unsupported foreign keys in {table}.");
+            // Older apps tables gained the category columns via ALTER TABLE without REFERENCES.
+            var valid = table == "apps"
+                ? actual.Distinct(StringComparer.Ordinal).Count() == actual.Count && actual.All(key => expected.Contains(key, StringComparer.Ordinal))
+                : actual.Order().SequenceEqual(expected.Order());
+            if (!valid) throw new InvalidDataException($"Unsupported foreign keys in {table}.");
         }
+        CheckAppCategoryReferences(source);
     }
 
     internal static void ValidateSnapshot(string path)
@@ -270,6 +275,22 @@ internal static class KeepLaterStagingBuilder
                 throw new InvalidDataException("Staging record counts differ from preparation.");
         }
         CheckForeignKeys(output, tx);
+        CheckAppCategoryReferences(output, tx);
+    }
+
+    private static void CheckAppCategoryReferences(SqliteConnection connection, SqliteTransaction? tx = null)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = tx;
+        command.CommandText = """
+            SELECT 1 FROM apps a
+            LEFT JOIN app_categories p ON p.id = a.primary_category_id
+            LEFT JOIN app_categories r ON r.id = a.recommended_category_id
+            WHERE (a.primary_category_id IS NOT NULL AND (typeof(a.primary_category_id) <> 'integer' OR p.id IS NULL))
+               OR (a.recommended_category_id IS NOT NULL AND (typeof(a.recommended_category_id) <> 'integer' OR r.id IS NULL))
+            LIMIT 1;
+            """;
+        if (command.ExecuteScalar() is not null) throw new InvalidDataException("An app references an invalid category.");
     }
 
     private static void ValidateIntegrity(SqliteConnection connection)
