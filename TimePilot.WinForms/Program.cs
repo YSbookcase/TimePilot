@@ -105,6 +105,9 @@
             {
                 try
                 {
+                    // Resolve any interrupted app-level replacement before SQLite backup or journal recovery.
+                    recoveredBeforeBootstrap = KYS24.KeepLaterLiveRestore.RecoverPending(
+                        Path.Combine(developmentOptions.DataDirectory, "timepilot.db"));
                     var backupDirectory = Path.Combine(
                         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                         "ActiveLogbookDevelopment", "backups");
