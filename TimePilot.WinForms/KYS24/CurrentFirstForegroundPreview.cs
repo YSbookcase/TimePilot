@@ -4,10 +4,19 @@ using Microsoft.Data.Sqlite;
 namespace TimePilot.WinForms.KYS24;
 
 internal sealed record ForegroundPreviewRow(string App, DateTimeOffset? Start, DateTimeOffset? End,
-    ForegroundImportRow Default, ForegroundImportRow WithEdges);
+    ForegroundImportRow Default, ForegroundImportRow WithEdges)
+{
+    internal ForegroundImportPayload? Payload { get; init; }
+}
+
+internal sealed record ForegroundImportPayload(long BackupAppId, long? CurrentAppId, string Process, string Display,
+    string? Path, long? DurationMs, DateTimeOffset? LastObservation);
+internal sealed record ForegroundSnapshotBinding(string BackupHash, string CurrentHash, DateTimeOffset ObservedAt);
 
 internal sealed record CurrentFirstForegroundPreview(IReadOnlyList<ForegroundPreviewRow> Rows)
 {
+    internal ForegroundSnapshotBinding? Binding { get; init; }
+
     public static CurrentFirstForegroundPreview Analyze(string zip, string currentDb, string currentSettings)
     {
         using var capture = KeepLaterPreparationCapture.Capture(zip, currentDb, currentSettings, DateTimeOffset.UtcNow);
@@ -16,13 +25,19 @@ internal sealed record CurrentFirstForegroundPreview(IReadOnlyList<ForegroundPre
 
     internal static CurrentFirstForegroundPreview Read(string backupDb, string currentDb, DateTimeOffset observedAt)
     {
+        KeepLaterStagingBuilder.CheckSnapshot(backupDb);
+        KeepLaterStagingBuilder.CheckSnapshot(currentDb);
+        using var backupLease = new FileStream(backupDb, FileMode.Open, FileAccess.Read, FileShare.Read);
+        using var currentLease = new FileStream(currentDb, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var binding = new ForegroundSnapshotBinding(KeepLaterStagingBuilder.Hash(backupDb), KeepLaterStagingBuilder.Hash(currentDb), observedAt);
         using var current = Open(currentDb);
         using var backup = Open(backupDb);
         var currentApps = ReadApps(current).ToLookup(a => a.Process, StringComparer.OrdinalIgnoreCase);
         var backupApps = ReadApps(backup);
         var backupNames = backupApps.ToLookup(a => a.Process, StringComparer.OrdinalIgnoreCase);
-        var labels = backupApps.ToDictionary(a => a.Id, a => a.Process);
+        var appsById = backupApps.ToDictionary(a => a.Id);
         var keys = new Dictionary<long, string?>();
+        var currentIds = new Dictionary<long, long>();
         foreach (var app in backupApps)
         {
             var matches = currentApps[app.Process];
@@ -30,6 +45,7 @@ internal sealed record CurrentFirstForegroundPreview(IReadOnlyList<ForegroundPre
             keys[app.Id] = backupNames[app.Process].Count() != 1 ? null
                 : !matches.Any() ? $"backup:{app.Id}"
                 : match is not null && KnownSamePath(match.Path, app.Path) ? $"current:{match.Id}" : null;
+            if (match is not null && keys[app.Id] is not null) currentIds[app.Id] = match.Id;
         }
 
         var baseline = ReadSessions(current).Select(row =>
@@ -51,26 +67,40 @@ internal sealed record CurrentFirstForegroundPreview(IReadOnlyList<ForegroundPre
         {
             var invalid = new ForegroundImportRow(r.Id, r.End is null && !r.Invalid && r.Start.HasValue
                 ? ForegroundImportDecision.UnclosedBackup : ForegroundImportDecision.InvalidInterval, []);
-            return new ForegroundPreviewRow(r.AppId is { } id ? labels.GetValueOrDefault(id) ?? "-" : "-", r.Start, r.End,
-                defaultPlan.GetValueOrDefault(r.Id, invalid), edgePlan.GetValueOrDefault(r.Id, invalid));
-        }).ToArray()));
+            var app = r.AppId is { } id ? appsById.GetValueOrDefault(id) : null;
+            var edge = edgePlan.GetValueOrDefault(r.Id, invalid);
+            if (edge.Decision == ForegroundImportDecision.AddEdges
+                && (r.Duration != ElapsedMs(r.Start!.Value, r.End!.Value) || r.Last < r.End
+                    || edge.Segments.Any(s => ElapsedMs(s.Start, s.End) == 0)))
+                edge = new(r.Id, ForegroundImportDecision.AmbiguousDuration, []);
+            return new ForegroundPreviewRow(app?.Process ?? "-", r.Start, r.End, defaultPlan.GetValueOrDefault(r.Id, invalid), edge)
+            {
+                Payload = app is not null && keys[app.Id] is not null ? new(app.Id,
+                    currentIds.TryGetValue(app.Id, out var currentId) ? currentId : null,
+                    app.Process, app.Display, app.Path, r.Duration, r.Last) : null
+            };
+        }).ToArray())) { Binding = binding };
     }
 
-    private static bool Usable(Session row, DateTimeOffset observedAt) => !row.Invalid && row.Start < row.End && row.End <= observedAt;
+    private static bool Usable(Session row, DateTimeOffset observedAt) => !row.Invalid && row.Start < row.End && row.End <= observedAt
+        && (row.Duration is null || row.Duration >= 0 && row.Duration <= ElapsedMs(row.Start!.Value, row.End!.Value))
+        && (row.Last is null || row.Last >= row.Start && row.Last <= observedAt);
+
+    internal static long ElapsedMs(DateTimeOffset start, DateTimeOffset end) => (end - start).Ticks / TimeSpan.TicksPerMillisecond;
 
     private static bool KnownSamePath(string? a, string? b) => !string.IsNullOrWhiteSpace(a) && !string.IsNullOrWhiteSpace(b)
         && !KeepLaterRestorePreparation.PathsConflict(a, b);
 
-    private sealed record App(long Id, string Process, string? Path);
-    private sealed record Session(long Id, long? AppId, DateTimeOffset? Start, DateTimeOffset? End, DateTimeOffset? Last, bool Invalid);
+    private sealed record App(long Id, string Process, string Display, string? Path);
+    private sealed record Session(long Id, long? AppId, DateTimeOffset? Start, DateTimeOffset? End, DateTimeOffset? Last, long? Duration, bool Invalid);
 
     private static App[] ReadApps(SqliteConnection connection)
     {
         using var command = connection.CreateCommand();
-        command.CommandText = "SELECT id, process_name, executable_path FROM apps;";
+        command.CommandText = "SELECT id, process_name, display_name, executable_path FROM apps;";
         using var reader = command.ExecuteReader();
         var apps = new List<App>();
-        while (reader.Read()) apps.Add(new(reader.GetInt64(0), reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2)));
+        while (reader.Read()) apps.Add(new(reader.GetInt64(0), reader.GetString(1), reader.GetString(2), reader.IsDBNull(3) ? null : reader.GetString(3)));
         return apps.ToArray();
     }
 
@@ -78,7 +108,7 @@ internal sealed record CurrentFirstForegroundPreview(IReadOnlyList<ForegroundPre
     {
         using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT f.id, a.id, f.started_at, f.ended_at, f.last_observed_at
+            SELECT f.id, a.id, f.started_at, f.ended_at, f.last_observed_at, f.duration_ms
             FROM foreground_sessions f LEFT JOIN apps a ON a.id=f.app_id;
             """;
         using var reader = command.ExecuteReader();
@@ -90,7 +120,8 @@ internal sealed record CurrentFirstForegroundPreview(IReadOnlyList<ForegroundPre
             var start = Parse(reader, 2, ref invalid);
             var end = Parse(reader, 3, ref invalid);
             var last = Parse(reader, 4, ref invalid);
-            yield return new(id, app, start, end, last, invalid);
+            var duration = reader.GetValue(5);
+            yield return new(id, app, start, end, last, duration is long ms ? ms : null, invalid || duration is not (long or DBNull));
         }
     }
 
@@ -106,7 +137,14 @@ internal sealed record CurrentFirstForegroundPreview(IReadOnlyList<ForegroundPre
     private static SqliteConnection Open(string path)
     {
         var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false, Mode = SqliteOpenMode.ReadOnly }.ToString());
-        try { connection.Open(); return connection; }
+        try
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "PRAGMA trusted_schema=OFF;";
+            command.ExecuteNonQuery();
+            return connection;
+        }
         catch { connection.Dispose(); throw; }
     }
 }

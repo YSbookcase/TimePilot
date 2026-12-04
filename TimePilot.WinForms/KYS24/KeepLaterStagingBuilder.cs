@@ -360,7 +360,7 @@ internal static class KeepLaterStagingBuilder
         CheckSidecars(fullPath);
         return fullPath;
     }
-    private static void CheckSidecars(string path)
+    internal static void CheckSidecars(string path)
     {
         if (new[] { "-wal", "-shm", "-journal" }.Any(s => Path.Exists(path + s)))
             throw new InvalidOperationException("Snapshot and output paths must not have WAL, SHM or journal sidecars.");

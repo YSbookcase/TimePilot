@@ -15,7 +15,7 @@ public sealed class CurrentFirstForegroundPreviewTests
         using var f = new CategoryImportFixture();
         f.AddApp(f.Source, "editor", @"C:\editor.exe");
         f.AddApp(f.Target, "editor", pathChanged ? @"D:\editor.exe" : @"C:\editor.exe");
-        f.Execute(f.SourceDb, "UPDATE foreground_sessions SET started_at='2026-11-22T10:00:00Z', ended_at='2026-11-22T11:00:00Z', last_observed_at='2026-11-22T11:00:00Z';");
+        f.Execute(f.SourceDb, "UPDATE foreground_sessions SET started_at='2026-11-22T10:00:00Z', ended_at='2026-11-22T11:00:00Z', last_observed_at='2026-11-22T11:00:00Z', duration_ms=3600000;");
         f.Execute(f.TargetDb, "UPDATE foreground_sessions SET started_at='2026-11-22T10:15:00Z', ended_at='2026-11-22T10:45:00Z', last_observed_at='2026-11-22T10:45:00Z';");
         f.BuildZip();
         var hashes = new[] { f.Hash(f.Zip), f.Hash(f.TargetDb), f.Hash(f.Settings) };

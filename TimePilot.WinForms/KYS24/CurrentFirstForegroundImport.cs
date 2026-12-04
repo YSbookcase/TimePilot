@@ -4,7 +4,7 @@ internal enum ForegroundOverlapPolicy { SkipOverlaps, KeepSameAppEdges }
 internal enum ForegroundImportDecision
 {
     AddWhole, AddEdges, NoEligibleEdges, SameAppOverlapSkipped, DifferentAppOverlap,
-    UnresolvedApp, UnresolvedCurrentApp, InvalidInterval, OverlappingBackupRows, UnclosedBackup
+    UnresolvedApp, UnresolvedCurrentApp, InvalidInterval, OverlappingBackupRows, UnclosedBackup, AmbiguousDuration
 }
 
 // AppKey is an already resolved app identity, shared by both inputs; it is not a raw DB ID or path.

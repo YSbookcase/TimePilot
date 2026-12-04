@@ -15,8 +15,8 @@ foreground intervals and resolved app keys and never accesses SQLite itself.
   not imported. Mutually overlapping backup rows are reported rather than picking
   a winner. Nonpositive candidate intervals are reported as ineligible.
 - Returned segments describe time bounds only, not credited active duration.
-  A future writer must preserve provenance, validate timestamp/duration payloads,
-  and bind analysis to fresh input evidence before writing.
+  The DB preview excludes clipped edges when the stored duration does not cover
+  the full original interval or the last observation contradicts its end.
 
 ## Read-Only Preview
 
@@ -35,5 +35,21 @@ occupation instead of something the backup can overwrite. This is not approval
 to apply to a live DB.
 
 Runtime, idle, and point events need separate overlap and reference rules.
-Database writes, manual identity choices, and Community/Pro availability for
-actual import remain separate. See [restore policy](RESTORE_MERGE_POLICY.ko.md).
+Manual identity choices and Community/Pro availability for actual import remain
+separate. See [restore policy](RESTORE_MERGE_POLICY.ko.md).
+
+## Offline Result DB
+
+`CurrentFirstForegroundStaging.Build` binds a reviewed preview to the hashes of
+both closed input snapshots. It rejects changed inputs, revalidates the schemas
+and reruns the selected analysis against those same bytes. It copies the current
+snapshot to an owned staging file, appends only selected foreground rows in one
+transaction, verifies the result, and moves it into a new output path. It never
+overwrites an existing DB, touches settings, or replaces an active database.
+
+Current app IDs and metadata are preserved. A backup-only app is added only if
+it has an accepted row; only its process name, display name and path are copied,
+not backup category assignments or aliases. Whole accepted rows keep recorded
+duration. Supported edges get their own row and duration. The result reports
+backup-to-result row IDs for verification without changing the DB schema; durable
+provenance and an apply action are not yet exposed in the app.

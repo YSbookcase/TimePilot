@@ -99,6 +99,8 @@ internal sealed class CurrentFirstForegroundPreviewForm : Form
         (false, ForegroundImportDecision.OverlappingBackupRows) => "백업 내 기록끼리 겹침",
         (true, ForegroundImportDecision.UnclosedBackup) => "Backup end time unavailable",
         (false, ForegroundImportDecision.UnclosedBackup) => "백업 종료 시각 없음",
+        (true, ForegroundImportDecision.AmbiguousDuration) => "Cannot establish usage for clipped edges",
+        (false, ForegroundImportDecision.AmbiguousDuration) => "앞뒤 구간의 사용 시간을 확정할 수 없음",
         (true, _) => "Invalid or zero-length interval",
         _ => "잘못됐거나 길이가 0인 구간"
     };
