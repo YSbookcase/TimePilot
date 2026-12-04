@@ -86,6 +86,26 @@ public sealed class CurrentFirstForegroundPreviewTests
                 Assert.Equal(1, grid.RowCount);
                 Assert.Contains(english ? "edges" : "앞뒤", Assert.IsType<string>(grid.Rows[0].Cells[2].Value));
                 Assert.Equal("closeForegroundImportPreview", Assert.IsType<Button>(form.AcceptButton).Name);
+                Assert.Empty(form.Controls.Find("createForegroundImportTestDb", true));
+
+                var buildCalls = 0;
+                using var testForm = new CurrentFirstForegroundPreviewForm(new([row]), english, (policy, folder) =>
+                {
+                    buildCalls++;
+                    Assert.Equal(ForegroundOverlapPolicy.KeepSameAppEdges, policy);
+                    return Task.FromResult(new ForegroundImportTestOutput(folder,
+                        new(Path.Combine(folder, "timepilot.db"), "test", [new(1, 2)])));
+                });
+                testForm.Show();
+                var create = Find<Button>(testForm, "createForegroundImportTestDb");
+                Assert.False(create.Enabled);
+                Find<CheckBox>(testForm, "includeSameAppEdges").Checked = true;
+                Assert.True(create.Enabled);
+                testForm.CreateResultAsync(() => throw new InvalidOperationException("Do not select a folder after cancellation."), _ => false).GetAwaiter().GetResult();
+                testForm.CreateResultAsync(() => null, count => count == 1).GetAwaiter().GetResult();
+                Assert.Equal(0, buildCalls);
+                testForm.CreateResultAsync(() => Path.GetTempPath(), count => count == 1).GetAwaiter().GetResult();
+                Assert.Equal(1, buildCalls);
             }
             catch (Exception ex) { failure = ex; }
         });

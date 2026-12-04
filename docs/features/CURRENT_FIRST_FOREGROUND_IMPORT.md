@@ -26,6 +26,21 @@ only the captured DBs for analysis. The checkbox switches between precomputed
 plans; the table shows the original and candidate intervals, reason and counts,
 with All / Can be added / Excluded filters. The window has no Apply button.
 
+### Developer Verification Output
+
+In an unpackaged `--data-dir` session, **Create test database** is available if
+at least one interval can be added. Confirm the count, choose an external parent
+directory, and the app creates a new test directory containing `timepilot.db`
+and `settings.json`. Automatic backup is disabled in the cloned settings to
+avoid writing to the original backup folder when opening the result. The
+working database and its settings are not changed. Ordinary launches expose
+only the preview. The result excludes activity recorded after the preview.
+
+To inspect it in Visual Studio, launch a separate development profile targeting
+the displayed test directory and verify its actual DB path before F5 testing.
+User-selected test output remains on disk and contains private data; it is not
+a replacement for the working DB or a complete backup.
+
 Same-name apps match only when both paths are present and agree. A same-name
 path difference or missing path stays unresolved; backup-only names are distinct
 candidates. A backup row must have a valid closed interval. For an unfinished

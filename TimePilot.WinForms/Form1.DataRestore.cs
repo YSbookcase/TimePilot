@@ -153,9 +153,13 @@ namespace TimePilot.WinForms
                 SetExportRunning(true, english ? "Analyzing backup record import..." : "백업 기록 가져오기 분석 중…");
                 var database = AppDataPaths.DatabasePath;
                 var settingsPath = AppDataPaths.SettingsPath;
-                var result = await Task.Run(() => CurrentFirstForegroundPreview.Analyze(zip, database, settingsPath));
+                using var capture = await Task.Run(() => KeepLaterPreparationCapture.Capture(zip, database, settingsPath, DateTimeOffset.UtcNow));
+                var result = await Task.Run(() => CurrentFirstForegroundPreview.Read(capture.BackupSnapshot,
+                    capture.CurrentSnapshot, DateTimeOffset.UtcNow));
                 if (owner.IsDisposed || isClosing) return;
-                using var form = new CurrentFirstForegroundPreviewForm(result, english);
+                var destinationPolicy = AppDataPaths.IsDevelopmentDataDirectory ? BackupRemovalPreparation.ForCurrentApp() : null;
+                using var form = new CurrentFirstForegroundPreviewForm(result, english, destinationPolicy is null ? null
+                    : (policy, folder) => Task.Run(() => CurrentFirstForegroundTestOutput.Create(capture, folder, result, policy, destinationPolicy)));
                 form.ShowDialog(owner);
             }
             catch (Exception ex)

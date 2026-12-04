@@ -6,6 +6,35 @@ namespace TimePilot.Tests;
 
 public sealed class CurrentFirstForegroundStagingTests
 {
+    [Fact]
+    public void DevelopmentOutputCreatesASeparateUsableDataFolderAndRejectsActiveStorage()
+    {
+        using var f = new CategoryImportFixture();
+        var app = f.AddApp(f.Source, "old-editor", @"C:\editor.exe");
+        SetSession(f, f.SourceDb, app, "09:00", "09:15", 900000);
+        f.BuildZip();
+        var active = Path.GetDirectoryName(f.TargetDb)!;
+        File.WriteAllText(f.Settings, "{\"AutomaticBackupEnabled\":true,\"CustomTestValue\":42}");
+        var settingsBefore = f.Hash(f.Settings);
+        var dbBefore = f.Hash(f.TargetDb);
+        using var capture = KeepLaterPreparationCapture.Capture(f.Zip, f.TargetDb, f.Settings, f.Now.AddDays(1));
+        var preview = CurrentFirstForegroundPreview.Read(capture.BackupSnapshot, capture.CurrentSnapshot, capture.ObservedAt);
+        var protectedPaths = new BackupRemovalPreparation(active);
+        Assert.Throws<ArgumentException>(() => CurrentFirstForegroundTestOutput.Create(capture, active, preview,
+            ForegroundOverlapPolicy.SkipOverlaps, protectedPaths));
+        Assert.Throws<ArgumentException>(() => CurrentFirstForegroundTestOutput.Create(capture, capture.LiveWorkingDirectory, preview,
+            ForegroundOverlapPolicy.SkipOverlaps, protectedPaths));
+        var result = CurrentFirstForegroundTestOutput.Create(capture, f.Root, preview, ForegroundOverlapPolicy.SkipOverlaps, protectedPaths);
+        Assert.Equal(Path.Combine(result.DirectoryPath, "timepilot.db"), result.Database.DatabasePath);
+        Assert.Single(result.Database.Imported);
+        using var outputSettings = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(result.DirectoryPath, "settings.json")));
+        Assert.False(outputSettings.RootElement.GetProperty("AutomaticBackupEnabled").GetBoolean());
+        Assert.Equal(42, outputSettings.RootElement.GetProperty("CustomTestValue").GetInt32());
+        Assert.Equal(1L, Read(result.Database.DatabasePath, "SELECT COUNT(*) FROM foreground_sessions;"));
+        Assert.Equal(dbBefore, f.Hash(f.TargetDb));
+        Assert.Equal(settingsBefore, f.Hash(f.Settings));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
