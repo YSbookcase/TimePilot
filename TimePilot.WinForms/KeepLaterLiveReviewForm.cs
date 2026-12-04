@@ -11,7 +11,7 @@ internal sealed class KeepLaterLiveReviewForm : Form
     internal KeepLaterLiveReviewForm(KeepLaterLivePackage package, UiLanguage language, bool requestBackupChoice = false)
     {
         var en = language == UiLanguage.English;
-        Text = en ? "Confirm keep-later restore" : "이후 기록 유지 복원 확인";
+        Text = en ? "Confirm restore with records after the backup time" : "백업 생성 시각 이후 기록 유지 복원 확인";
         StartPosition = FormStartPosition.CenterParent;
         ClientSize = new Size(850, 580);
         MinimumSize = new Size(850, 580);
@@ -34,7 +34,7 @@ internal sealed class KeepLaterLiveReviewForm : Form
                 : "적용 전 분석 결과를 확인하세요. 기록은 일시 중지 중이며 현재 설정은 유지됩니다. 적용할 때 내부 복구 사본은 항상 남깁니다.";
         var summary = new List<string>
         {
-            en ? $"Backup cutoff: {Format(plan.ReferenceAt)}" : $"백업 기준 시각: {Format(plan.ReferenceAt)}",
+            en ? $"Backup creation time (restore cutoff): {Format(plan.ReferenceAt)}" : $"백업 생성 시각(복원 기준): {Format(plan.ReferenceAt)}",
             en ? $"Records retained: {plan.Records.Sum(r => (long)r.BackupBefore):N0} from backup / {plan.Records.Sum(r => (long)r.CurrentAtOrAfter):N0} from current data"
                 : $"남길 기록: 백업 {plan.Records.Sum(r => (long)r.BackupBefore):N0}개 / 현재 {plan.Records.Sum(r => (long)r.CurrentAtOrAfter):N0}개",
             en ? $"Records from the current DB in the replaced period: {plan.Records.Sum(r => (long)r.CurrentBeforeReplaced):N0}" : $"백업으로 교체하는 기간의 현재 기록: {plan.Records.Sum(r => (long)r.CurrentBeforeReplaced):N0}개",

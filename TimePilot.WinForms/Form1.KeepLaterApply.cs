@@ -8,10 +8,11 @@ public partial class Form1
     {
         if (isExportRunning || isAutomaticBackupRunning || storage is null || isClosing) return;
         var en = settings.UiLanguage == UiLanguage.English;
+        var title = en ? "Restore with records after the backup time" : "백업 생성 시각 이후 기록 유지 복원";
         if (CenteredMessageDialog.Show(this, en
             ? "Recording will pause while the result is built and reviewed. Applying requires another confirmation. Current settings will be kept. Continue?"
             : "결과 생성·검토가 끝날 때까지 기록을 중지합니다. 실제 적용은 다음 확인 화면에서 별도로 승인합니다. 현재 설정은 유지합니다. 계속할까요?",
-            en ? "Keep-later restore" : "이후 기록 유지 복원", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+            title, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
         var sessionsEnded = false;
         var recoveryUncertain = false;
         KeepLaterPreparationCapture? capture = null;
@@ -22,7 +23,7 @@ public partial class Form1
         try
         {
             using var progressForm = new OperationProgressForm(
-                en ? "Keep-later restore" : "이후 기록 유지 복원",
+                title,
                 en ? "Pausing recording and finishing pending reads..." : "기록을 일시 중지하고 진행 중인 조회를 마무리하는 중…");
             SetExportRunning(true, en ? "Pausing recording and building restore result..." : "기록 중지 후 복원 결과 생성 중...");
             sampleTimer.Stop();
@@ -103,15 +104,15 @@ public partial class Form1
             progressForm.Hide();
             if (storage is not null && !isClosing) sampleTimer.Start();
             CenteredMessageDialog.Show(this,
-                (en ? "Keep-later restore completed." : "이후 기록 유지 복원이 완료됐습니다.")
+                (en ? "Restore completed. Current records from the backup time onward were kept." : "복원이 완료됐습니다. 백업 생성 시각부터의 현재 기록은 유지했습니다.")
                     + (externalZip is null ? "" : (en ? "\r\nSafety backup: " : "\r\n안전 백업: ") + package.SafetyPath),
-                en ? "Keep-later restore" : "이후 기록 유지 복원", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                title, MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (Exception ex)
         {
             recoveryUncertain = ex is KeepLaterRecoveryException;
             if (storage is not null && !isClosing) sampleTimer.Start();
-            CenteredMessageDialog.Show(this, (en ? "Keep-later restore did not complete.\r\n" : "이후 기록 유지 복원을 완료하지 못했습니다.\r\n") + ex.Message,
+            CenteredMessageDialog.Show(this, (en ? "Restore did not complete.\r\n" : "복원을 완료하지 못했습니다.\r\n") + ex.Message,
                 en ? "Restore result" : "복원 결과", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
         finally

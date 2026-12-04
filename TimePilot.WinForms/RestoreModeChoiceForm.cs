@@ -114,7 +114,7 @@ namespace TimePilot.WinForms
                 selected: !allowKeepLater,
                 descriptionLabel: out _, mode: RestoreModeChoice.FullReplace), 0, 0);
             modesPanel.Controls.Add(CreateModePanel(
-                isEnglish ? "Return to backup state and keep later records" : "백업 상태로 되돌리되 이후 기록 유지",
+                isEnglish ? "Restore backup and keep records after the backup time" : "백업으로 복원하되 백업 생성 시각 이후 기록 유지",
                 BuildKeepLaterRecordsDescription(),
                 enabled: allowKeepLater,
                 selected: false,
@@ -326,8 +326,8 @@ namespace TimePilot.WinForms
         private string BuildKeepLaterRecordsDescription()
         {
             if (allowKeepLater) return isEnglish
-                ? "Restore backup records before its metadata cutoff and keep current records at/after it. Review boundary adjustments and conflicts before applying; current settings are kept."
-                : "백업 기준 시각 이전은 백업으로 되돌리고 이후 현재 기록은 유지합니다. 경계 조정과 충돌을 검토한 뒤 적용하며 현재 설정은 유지합니다.";
+                ? "Use backup records before the backup creation time. Keep current records from that time onward, and keep current settings."
+                : "백업 생성 시각 전의 기록은 백업 내용으로 교체합니다. 그 시각부터의 현재 기록과 현재 설정은 유지합니다.";
             if (plan.DetailedComparison?.KeepLaterPreview is { } preview)
             {
                 if (preview.ReferenceAt is null)

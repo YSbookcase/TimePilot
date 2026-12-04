@@ -35,6 +35,7 @@ public sealed class KeepLaterLiveUiTests
                 {
                     choice.Show();
                     var keep = Find<RadioButton>(choice, "restoreModeKeepLater");
+                    Assert.Contains(language == (int)UiLanguage.English ? "after the backup time" : "백업 생성 시각 이후", keep.Text);
                     Assert.False(keep.Checked);
                     Assert.False(Find<RadioButton>(choice, "restoreModeFullReplace").Checked);
                     Assert.False(Find<Button>(choice, "continueFullRestore").Enabled);
@@ -49,6 +50,7 @@ public sealed class KeepLaterLiveUiTests
                 using (var analysis = new KeepLaterLiveReviewForm(package with { ResultPath = "" }, (UiLanguage)language, requestBackupChoice: true))
                 {
                     analysis.Show();
+                    Assert.Contains(language == (int)UiLanguage.English ? "Backup creation time" : "백업 생성 시각", Find<TextBox>(analysis, "liveRestoreSummary").Text);
                     Assert.True(analysis.CreateExternalBackup);
                     Find<CheckBox>(analysis, "createExternalRestoreBackup").Checked = false;
                     Assert.False(analysis.CreateExternalBackup);
