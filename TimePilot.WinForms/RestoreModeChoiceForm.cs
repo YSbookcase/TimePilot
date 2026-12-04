@@ -490,8 +490,8 @@ namespace TimePilot.WinForms
             foreach (var button in modeButtons) if (button.Parent is { } panel) panel.Enabled = false;
             analysisProgressBar.Style = ProgressBarStyle.Marquee;
             analysisProgressBar.Visible = true;
-            analysisStatusLabel.Text = isEnglish ? "Checking backup records for import. Current data will not change."
-                : "가져올 수 있는 백업 기록을 분석 중입니다. 현재 데이터는 변경하지 않습니다.";
+            analysisStatusLabel.Text = isEnglish ? "Opening import preview. First analysis or refresh may take a while."
+                : "가져오기 미리보기를 여는 중입니다. 처음 또는 다시 분석할 때는 시간이 걸릴 수 있습니다.";
             try { await previewCurrentImport(this); }
             finally
             {

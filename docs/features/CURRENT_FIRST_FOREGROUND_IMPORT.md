@@ -26,6 +26,12 @@ only the captured DBs for analysis. The checkbox switches between precomputed
 plans; the table shows the original and candidate intervals, reason and counts,
 with All / Can be added / Excluded filters. The window has no Apply button.
 
+Reopening the preview from the same restore chooser reuses the previous analysis,
+its captured files, and the checkbox/filter selection. The analysis timestamp
+identifies that frozen result. **Analyze again** requests a fresh snapshot;
+a failed refresh leaves the previous result available. Closing the restore
+chooser releases its temporary evidence. An exported test folder is independent.
+
 ### Developer Verification Output
 
 In an unpackaged `--data-dir` session, **Create test database** is available if

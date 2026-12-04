@@ -2,6 +2,8 @@ using TimePilot.WinForms.KYS24;
 
 namespace TimePilot.WinForms;
 
+internal sealed record ForegroundPreviewViewState(bool IncludeEdges, int FilterIndex);
+
 internal sealed class CurrentFirstForegroundPreviewForm : Form
 {
     private readonly Func<ForegroundOverlapPolicy, string, Task<ForegroundImportTestOutput>>? build;
@@ -10,11 +12,14 @@ internal sealed class CurrentFirstForegroundPreviewForm : Form
     private readonly CheckBox edges;
     private readonly ComboBox filter;
     private readonly Button close;
+    private readonly Button refresh = new() { Name = "refreshForegroundImportPreview", AutoSize = true };
     private bool building;
     private long segments;
+    internal ForegroundPreviewViewState ViewState => new(edges.Checked, filter.SelectedIndex);
 
     internal CurrentFirstForegroundPreviewForm(CurrentFirstForegroundPreview preview, bool en,
-        Func<ForegroundOverlapPolicy, string, Task<ForegroundImportTestOutput>>? build = null)
+        Func<ForegroundOverlapPolicy, string, Task<ForegroundImportTestOutput>>? build = null,
+        ForegroundPreviewViewState? viewState = null, bool allowRefresh = false)
     {
         this.en = en;
         this.build = build;
@@ -27,19 +32,23 @@ internal sealed class CurrentFirstForegroundPreviewForm : Form
         MinimizeBox = false;
 
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(12), ColumnCount = 1, RowCount = 5 };
-        layout.RowStyles.Add(new(SizeType.Absolute, 38));
+        layout.RowStyles.Add(new(SizeType.Absolute, preview.Binding is null ? 38 : 54));
         layout.RowStyles.Add(new(SizeType.AutoSize));
         layout.RowStyles.Add(new(SizeType.Absolute, 30));
         layout.RowStyles.Add(new(SizeType.Percent, 100));
         layout.RowStyles.Add(new(SizeType.AutoSize));
-        layout.Controls.Add(new Label { Dock = DockStyle.Fill, Text = build is not null
+        var notice = build is not null
             ? (en ? "Foreground app records only. You can create a separate test database. The running database is not replaced."
                 : "전경 앱 기록만 분석합니다. 별도 검증용 DB를 만들 수 있으며, 현재 사용 중인 DB는 교체하지 않습니다.") : en
             ? "Foreground app records only. Current records and settings are unchanged. Nothing is imported here."
-            : "전경 앱 기록만 분석합니다. 현재 기록과 설정은 바뀌지 않으며, 이 화면에서 실제로 가져오지는 않습니다." }, 0, 0);
+            : "전경 앱 기록만 분석합니다. 현재 기록과 설정은 바뀌지 않으며, 이 화면에서 실제로 가져오지는 않습니다.";
+        if (preview.Binding is { } binding)
+            notice += "\r\n" + (en ? $"Analysis as of {Format(binding.ObservedAt)}." : $"분석 기준 시각: {Format(binding.ObservedAt)}");
+        layout.Controls.Add(new Label { Dock = DockStyle.Fill, Text = notice }, 0, 0);
         var controls = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
         edges = new CheckBox { Name = "includeSameAppEdges", AutoSize = true, Text = en
-            ? "Include non-overlapping edges for the same app" : "같은 앱의 겹치지 않는 앞뒤 구간도 포함", Margin = new Padding(3, 6, 14, 3) };
+            ? "Include non-overlapping edges for the same app" : "같은 앱의 겹치지 않는 앞뒤 구간도 포함",
+            Margin = new Padding(3, 6, 14, 3), Checked = viewState?.IncludeEdges ?? false };
         filter = new ComboBox { Name = "foregroundImportFilter", DropDownStyle = ComboBoxStyle.DropDownList, Width = 150 };
         filter.Items.AddRange(en ? ["All", "Can be added", "Excluded"] : ["전체", "추가 가능", "제외"]);
         controls.Controls.Add(edges);
@@ -72,6 +81,12 @@ internal sealed class CurrentFirstForegroundPreviewForm : Form
         var footer = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft };
         close = new Button { Name = "closeForegroundImportPreview", AutoSize = true, Text = en ? "Close" : "닫기", DialogResult = DialogResult.Cancel };
         footer.Controls.Add(close);
+        if (allowRefresh)
+        {
+            refresh.Text = en ? "Analyze again" : "다시 분석";
+            refresh.DialogResult = DialogResult.Retry;
+            footer.Controls.Add(refresh);
+        }
         if (build is not null)
         {
             create.Text = en ? "Create test database..." : "검증용 DB 만들기…";
@@ -97,7 +112,7 @@ internal sealed class CurrentFirstForegroundPreviewForm : Form
         }
         filter.SelectedIndexChanged += (_, _) => RefreshRows();
         edges.CheckedChanged += (_, _) => RefreshRows();
-        filter.SelectedIndex = 0;
+        filter.SelectedIndex = Math.Clamp(viewState?.FilterIndex ?? 0, 0, filter.Items.Count - 1);
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
@@ -124,7 +139,7 @@ internal sealed class CurrentFirstForegroundPreviewForm : Form
         var policy = edges.Checked ? ForegroundOverlapPolicy.KeepSameAppEdges : ForegroundOverlapPolicy.SkipOverlaps;
         var count = segments;
         building = true;
-        create.Enabled = edges.Enabled = filter.Enabled = close.Enabled = false;
+        create.Enabled = edges.Enabled = filter.Enabled = close.Enabled = refresh.Enabled = false;
         try
         {
             if (!confirm(count) || pickFolder() is not { } folder) return;
@@ -150,7 +165,7 @@ internal sealed class CurrentFirstForegroundPreviewForm : Form
             building = false;
             if (!IsDisposed)
             {
-                edges.Enabled = filter.Enabled = close.Enabled = true;
+                edges.Enabled = filter.Enabled = close.Enabled = refresh.Enabled = true;
                 create.Enabled = segments > 0;
             }
         }

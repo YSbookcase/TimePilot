@@ -1,4 +1,5 @@
 using System.Runtime.ExceptionServices;
+using Microsoft.Data.Sqlite;
 using TimePilot.WinForms;
 using TimePilot.WinForms.KYS24;
 using Xunit;
@@ -7,6 +8,38 @@ namespace TimePilot.Tests;
 
 public sealed class CurrentFirstForegroundPreviewTests
 {
+    [Fact]
+    public void ReopenReusesEvidenceAndExplicitRefreshReplacesItOnlyOnSuccess()
+    {
+        using var f = new CategoryImportFixture();
+        f.AddApp(f.Source, "editor", @"C:\editor.exe");
+        f.Execute(f.SourceDb, "UPDATE foreground_sessions SET started_at='2026-11-22T10:00:00Z', ended_at='2026-11-22T11:00:00Z', last_observed_at='2026-11-22T11:00:00Z', duration_ms=3600000;");
+        f.BuildZip();
+        string finalRoot;
+        using (var session = new CurrentFirstForegroundPreviewSession(f.Zip, f.TargetDb, f.Settings))
+        {
+            var first = session.Analyze();
+            Assert.Equal(ForegroundImportDecision.AddWhole, Assert.Single(first.Preview.Rows).Default.Decision);
+            var oldRoot = first.Capture.LiveWorkingDirectory;
+            f.AddApp(f.Target, "browser", @"C:\browser.exe");
+            f.Execute(f.TargetDb, "UPDATE foreground_sessions SET started_at='2026-11-22T10:15:00Z', ended_at='2026-11-22T10:45:00Z', last_observed_at='2026-11-22T10:45:00Z';");
+            SqliteConnection.ClearAllPools();
+            Assert.Same(first, session.Analyze());
+            Assert.True(Directory.Exists(oldRoot));
+
+            var refreshed = session.Analyze(refresh: true);
+            Assert.NotSame(first, refreshed);
+            Assert.Equal(ForegroundImportDecision.DifferentAppOverlap, Assert.Single(refreshed.Preview.Rows).Default.Decision);
+            Assert.False(Directory.Exists(oldRoot));
+            finalRoot = refreshed.Capture.LiveWorkingDirectory;
+            File.Delete(f.Zip);
+            Assert.Throws<FileNotFoundException>(() => session.Analyze(refresh: true));
+            Assert.Same(refreshed, session.Analyze());
+            Assert.True(Directory.Exists(finalRoot));
+        }
+        Assert.False(Directory.Exists(finalRoot));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -87,6 +120,11 @@ public sealed class CurrentFirstForegroundPreviewTests
                 Assert.Contains(english ? "edges" : "앞뒤", Assert.IsType<string>(grid.Rows[0].Cells[2].Value));
                 Assert.Equal("closeForegroundImportPreview", Assert.IsType<Button>(form.AcceptButton).Name);
                 Assert.Empty(form.Controls.Find("createForegroundImportTestDb", true));
+                using var reopened = new CurrentFirstForegroundPreviewForm(new([row]), english, viewState: form.ViewState, allowRefresh: true);
+                reopened.Show();
+                Assert.True(Find<CheckBox>(reopened, "includeSameAppEdges").Checked);
+                Assert.Equal(1, Find<ComboBox>(reopened, "foregroundImportFilter").SelectedIndex);
+                Assert.Equal(DialogResult.Retry, Find<Button>(reopened, "refreshForegroundImportPreview").DialogResult);
 
                 var buildCalls = 0;
                 using var testForm = new CurrentFirstForegroundPreviewForm(new([row]), english, (policy, folder) =>
