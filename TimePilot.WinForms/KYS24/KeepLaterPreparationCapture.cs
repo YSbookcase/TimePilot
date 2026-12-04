@@ -3,7 +3,7 @@ using Microsoft.Data.Sqlite;
 
 namespace TimePilot.WinForms.KYS24;
 
-// Owns temporary frozen evidence only. The caller must pause/close recording before Capture.
+// Owns temporary frozen evidence only. Apply callers pause recording; read-only previews may use the SQLite online snapshot.
 internal sealed class KeepLaterPreparationCapture : IDisposable
 {
     private readonly string root;

@@ -9,6 +9,7 @@ namespace TimePilot.WinForms
         private readonly Func<IProgress<RestoreAnalysisProgress>, DataBackupDetailedComparison?>? detailedComparisonLoader;
         private readonly Func<bool> confirmReanalysis;
         private readonly Func<Form, Task>? prepareFrozen;
+        private readonly Func<Form, Task>? previewCurrentImport;
         private readonly Button frozenPreparationButton = new();
         private bool isPreparingFrozen;
         private readonly bool allowKeepLater;
@@ -36,12 +37,13 @@ namespace TimePilot.WinForms
             Func<IProgress<RestoreAnalysisProgress>, DataBackupDetailedComparison?>? detailedComparisonLoader = null,
             Func<bool>? confirmReanalysis = null,
             Func<Form, Task>? prepareFrozen = null,
-            bool allowKeepLater = false)
+            bool allowKeepLater = false, Func<Form, Task>? previewCurrentImport = null)
         {
             isEnglish = language == UiLanguage.English;
             this.language = language;
             this.plan = plan;
             this.prepareFrozen = prepareFrozen;
+            this.previewCurrentImport = previewCurrentImport;
             this.allowKeepLater = allowKeepLater;
             if (allowKeepLater) selectedMode = RestoreModeChoice.Cancel;
             this.detailedComparisonLoader = detailedComparisonLoader;
@@ -66,7 +68,8 @@ namespace TimePilot.WinForms
             MinimizeBox = false;
             ShowIcon = false;
             ShowInTaskbar = false;
-            ClientSize = new Size(760, prepareFrozen is null ? 670 : 710);
+            var hasPreviewAction = prepareFrozen is not null || previewCurrentImport is not null;
+            ClientSize = new Size(760, hasPreviewAction ? 710 : 670);
 
             var root = new TableLayoutPanel
             {
@@ -79,7 +82,7 @@ namespace TimePilot.WinForms
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 270));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, prepareFrozen is null ? 64 : 104));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, hasPreviewAction ? 104 : 64));
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
             var titleLabel = new Label
@@ -189,7 +192,7 @@ namespace TimePilot.WinForms
             analysisPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             analysisPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
             analysisPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            analysisPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, prepareFrozen is null ? 0 : 36));
+            analysisPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, hasPreviewAction ? 36 : 0));
             analysisStatusLabel.Name = "restoreAnalysisStatus";
             analysisStatusLabel.Dock = DockStyle.Fill;
             analysisStatusLabel.Text = allowKeepLater && detailedComparisonLoader is null ? "" : isEnglish
@@ -201,12 +204,14 @@ namespace TimePilot.WinForms
             analysisProgressBar.Visible = false;
             analysisPanel.Controls.Add(analysisStatusLabel, 0, 0);
             analysisPanel.Controls.Add(analysisProgressBar, 0, 1);
-            if (prepareFrozen is not null)
+            if (hasPreviewAction)
             {
-                frozenPreparationButton.Name = "prepareFrozenRestore";
-                frozenPreparationButton.Text = isEnglish ? "Capture snapshot for verification..." : "기록 일시 중지 후 검증용 스냅샷 확보...";
+                var import = previewCurrentImport is not null;
+                frozenPreparationButton.Name = import ? "previewCurrentImport" : "prepareFrozenRestore";
+                frozenPreparationButton.Text = import ? (isEnglish ? "Preview backup record import..." : "백업 기록 가져오기 미리보기…")
+                    : (isEnglish ? "Capture snapshot for verification..." : "기록 일시 중지 후 검증용 스냅샷 확보...");
                 frozenPreparationButton.AutoSize = true;
-                frozenPreparationButton.Click += async (_, _) => await PrepareFrozenAsync();
+                frozenPreparationButton.Click += async (_, _) => { if (import) await PreviewCurrentImportAsync(); else await PrepareFrozenAsync(); };
                 analysisPanel.Controls.Add(frozenPreparationButton, 0, 2);
             }
             root.Controls.Add(analysisPanel, 0, 4);
@@ -351,6 +356,9 @@ namespace TimePilot.WinForms
 
         private string BuildImportBackupRecordsDescription()
         {
+            if (previewCurrentImport is not null) return isEnglish
+                ? "Preview which foreground records could be imported while keeping current data. Applying is not available."
+                : "현재 데이터를 유지하면서 가져올 수 있는 전경 앱 기록을 미리 봅니다. 실제 적용은 아직 지원하지 않습니다.";
             if (plan.DetailedComparison is not { } comparison)
             {
                 return isEnglish
@@ -466,6 +474,37 @@ namespace TimePilot.WinForms
                     continueButton.Enabled = cancelButton.Enabled = frozenPreparationButton.Enabled = true;
                     analysisStatusLabel.Text = isEnglish ? "Snapshot review closed. No restore was applied. Analyze again for current records."
                         : "스냅샷 점검이 닫혔습니다. 복원은 적용하지 않았습니다. 현재 기록은 다시 분석하세요.";
+                }
+            }
+        }
+
+        internal async Task PreviewCurrentImportAsync()
+        {
+            if (previewCurrentImport is null || isAnalyzing || isPreparingFrozen || isConfirmingReanalysis) return;
+            isPreparingFrozen = true;
+            var canContinue = continueButton.Enabled;
+            var canAnalyze = detailedAnalysisButton.Enabled;
+            var canPreview = keepLaterPreviewButton.Enabled;
+            var status = analysisStatusLabel.Text;
+            continueButton.Enabled = cancelButton.Enabled = detailedAnalysisButton.Enabled = keepLaterPreviewButton.Enabled = frozenPreparationButton.Enabled = false;
+            foreach (var button in modeButtons) if (button.Parent is { } panel) panel.Enabled = false;
+            analysisProgressBar.Style = ProgressBarStyle.Marquee;
+            analysisProgressBar.Visible = true;
+            analysisStatusLabel.Text = isEnglish ? "Checking backup records for import. Current data will not change."
+                : "가져올 수 있는 백업 기록을 분석 중입니다. 현재 데이터는 변경하지 않습니다.";
+            try { await previewCurrentImport(this); }
+            finally
+            {
+                isPreparingFrozen = false;
+                if (!IsDisposed)
+                {
+                    analysisProgressBar.Visible = false;
+                    analysisStatusLabel.Text = status;
+                    continueButton.Enabled = canContinue;
+                    detailedAnalysisButton.Enabled = canAnalyze;
+                    keepLaterPreviewButton.Enabled = canPreview;
+                    cancelButton.Enabled = frozenPreparationButton.Enabled = true;
+                    foreach (var button in modeButtons) if (button.Parent is { } panel) panel.Enabled = true;
                 }
             }
         }

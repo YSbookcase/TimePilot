@@ -45,7 +45,7 @@ namespace TimePilot.WinForms
 
             using var restoreModeChoiceForm = new RestoreModeChoiceForm(
                 settings.UiLanguage,
-                plan, allowKeepLater: true);
+                plan, allowKeepLater: true, previewCurrentImport: owner => PreviewCurrentForegroundImportAsync(owner, dialog.FileName));
             restoreModeChoiceForm.Icon = Icon;
             if (restoreModeChoiceForm.ShowDialog(this) != DialogResult.OK)
                 return;
@@ -142,6 +142,29 @@ namespace TimePilot.WinForms
         {
             Application.DoEvents();
             return Task.Delay(50);
+        }
+
+        private async Task PreviewCurrentForegroundImportAsync(Form owner, string zip)
+        {
+            var language = settings.UiLanguage;
+            var english = language == UiLanguage.English;
+            try
+            {
+                SetExportRunning(true, english ? "Analyzing backup record import..." : "백업 기록 가져오기 분석 중…");
+                var database = AppDataPaths.DatabasePath;
+                var settingsPath = AppDataPaths.SettingsPath;
+                var result = await Task.Run(() => CurrentFirstForegroundPreview.Analyze(zip, database, settingsPath));
+                if (owner.IsDisposed || isClosing) return;
+                using var form = new CurrentFirstForegroundPreviewForm(result, english);
+                form.ShowDialog(owner);
+            }
+            catch (Exception ex)
+            {
+                if (!owner.IsDisposed && !isClosing)
+                    CenteredMessageDialog.Show(owner, (english ? "Could not build the import preview. No data changed.\r\n" : "가져오기 미리보기를 만들지 못했습니다. 데이터는 변경하지 않았습니다.\r\n") + ex.Message,
+                        english ? "Backup record import preview" : "백업 기록 가져오기 미리보기", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            finally { if (!IsDisposed) SetExportRunning(false, null); }
         }
 
         private static string CreatePreRestoreSafetyBackup(

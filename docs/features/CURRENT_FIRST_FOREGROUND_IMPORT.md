@@ -1,9 +1,8 @@
 # Current-First Foreground Import
 
 This is the foreground analysis policy for a separate future import mode. It is
-not the backup-priority keep-later restore in #346. The analyzer receives closed
-foreground intervals and app keys resolved by the caller. It does not read or
-modify either database, infer app identity, or enable a restore menu action.
+not the backup-priority keep-later restore in #346. The core analyzer receives
+foreground intervals and resolved app keys and never accesses SQLite itself.
 
 - Current data always wins. Compare the complete candidate with all current
   foreground intervals. Touching endpoints (`end == start`) are not overlap.
@@ -19,6 +18,22 @@ modify either database, infer app identity, or enable a restore menu action.
   A future writer must preserve provenance, validate timestamp/duration payloads,
   and bind analysis to fresh input evidence before writing.
 
-Runtime, idle, and point events need separate overlap and reference rules. The
-import preview, database write, and Community/Pro availability are not enabled
-by this offline analyzer. See [restore policy](RESTORE_MERGE_POLICY.ko.md).
+## Read-Only Preview
+
+File > Restore backup > choose ZIP > Preview backup record import. The app keeps
+recording and captures the current DB through the SQLite backup API. It opens
+only the captured DBs for analysis. The checkbox switches between precomputed
+plans; the table shows the original and candidate intervals, reason and counts,
+with All / Can be added / Excluded filters. The window has no Apply button.
+
+Same-name apps match only when both paths are present and agree. A same-name
+path difference or missing path stays unresolved; backup-only names are distinct
+candidates. A backup row must have a valid closed interval. For an unfinished
+current row, a valid last observation bounds the known span in this preview;
+without one, the span through the snapshot observation time is treated as unknown
+occupation instead of something the backup can overwrite. This is not approval
+to apply to a live DB.
+
+Runtime, idle, and point events need separate overlap and reference rules.
+Database writes, manual identity choices, and Community/Pro availability for
+actual import remain separate. See [restore policy](RESTORE_MERGE_POLICY.ko.md).
