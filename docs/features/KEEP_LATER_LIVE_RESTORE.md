@@ -2,12 +2,15 @@
 
 This supersedes the earlier preparation-only limitation **for the keep-later
 method**. Import backup records into current data is still disabled and separate.
-The older preview/offline workspace entry points remain available for diagnostics.
+The older preview/offline workspace internals are no longer reached from the
+ordinary restore chooser. Neither restore method is preselected.
 
 ## User Flow
 
 File > Restore backup > select ZIP > Return to backup state and keep later records
-> Continue. Choose an external private safety-backup folder, then confirm pausing.
+> Analyze restore. Confirm pausing and review the analysis before deciding whether
+to save an external safety ZIP (checked by default). Choose a private external
+folder only when exporting the ZIP, then explicitly confirm the restore.
 The application closes current sessions, drains process sampling and keeps
 recording paused through final review/application. Cancelling resumes the original
 data. Final approval is explicit and defaults to Cancel, not Apply.
@@ -19,8 +22,9 @@ while capture, analysis, result validation, or safety ZIP creation runs. The bar
 is indeterminate. The dialog hides before review and reappears for recalculation
 or application. A blocked plan never reports safety ZIP creation.
 
-The final window shows cutoff, adjusted session count, backup records excluded
-at/after cutoff, retained counts, conflicts/warnings and safety ZIP location.
+The review shows cutoff, first record dates, retained/replaced record counts and
+blockers. A warning identifies when the backup starts later than current history;
+the cutoff rule is a replacement, not gap-fill, even for gaps within the backup.
 The summary is separate from three read-only views: adjusted intervals (original,
 last observation, retained), app mapping (both paths and filtering by mapping
 status), and unresolved end times (filter by backup or current). The interval view
@@ -31,8 +35,8 @@ are available; the picker shows the target path and category. No choice is made
 by default. A choice recalculates from the same frozen inputs, and requires fresh
 approval. It does not alone change live data. Reserved or duplicate targets and
 conflicting user-assigned categories remain protected. Separating same-name app
-identities, the unified approval flow, and workspace retention remain follow-up.
-Applying requires both a checkbox acknowledging the policy and clicking Apply.
+identities remains follow-up. Applying requires acknowledging the policy and then
+approving the separate final confirmation (Cancel is the default).
 Current settings are always kept in this first supported mode. Backup-settings
 restore is not silently performed.
 
@@ -52,8 +56,7 @@ restore is not silently performed.
   historical rows without a confirmed observation still block if not already
   excluded by the backup cutoff. Idle sessions have no observation column.
   The review reports the unresolved counts for backup and current data separately.
-  A blocked plan produces no result database or safety ZIP (the operation folder
-  and diagnostic copies can still remain).
+  A blocked plan produces no result database or safety ZIP.
 - Invalid/offset-free timestamps, unknown schemas, missing runtime parents and
   ambiguous identity/user assignments still block. Do not force-enable a blocked
   plan. Backup metadata wins for matched app/category identities as shown in
@@ -72,9 +75,12 @@ and generated result. Other unexpected foreign-key declarations remain blocked.
 
 Raw current snapshots and original settings are retained independently of the
 normalized copies. `policy.json` records the boundary policy, counts, plan hash
-and diagnostics. The mandatory verified safety ZIP covers the unnormalized
-current snapshot/settings. Generation failure/cancellation may retain private
-operation directories; they are not automatically cleaned or uploaded.
+and diagnostics. Recalculations use one owned temporary folder and reuse the
+normalized snapshots. The optional safety ZIP covers the unnormalized current
+snapshot/settings, is created after confirmation, and is never deleted by working
+file cleanup. Normal cleanup deletes only known temporary files in the current
+operation's directory; crash/uncertain recovery can leave evidence. Older
+operation folders are not cleaned automatically.
 
 ## Swap, Reopen And Failure Recovery
 
@@ -82,7 +88,8 @@ After all recording writers are closed, Seal switches SQLite to DELETE journal
 mode and refuses leftover sidecars or an active conflicting writer. Capture uses
 the SQLite backup API; do not copy live main/WAL files. Immediately before apply,
 recheck the sealed live-file hash, current settings, result integrity/schema and
-safety ZIP hash/contents. Changed evidence means capture/review again, not an
+safety ZIP hash/contents when requested. Live recording remains paused from capture
+through approval; changed evidence means capture/review again, not an
 automatic overwrite.
 
 Copy result to a new sibling, flush a version-1 Installing receipt to
@@ -115,7 +122,8 @@ and recovery UX remain follow-up work.
 ## Verification
 
 Synthetic tests cover real target replacement, retained records/FKs/settings,
-mandatory safety backup, stale inputs/results/settings/safety, locked target,
+optional safety backup with mandatory internal rollback, shared analysis workspace
+and cleanup, stale inputs/results/settings/safety, locked target,
 reopen failure before/after partial writes, recovery failure, interrupted rename,
 unexpected changed DB, receipt traversal rejection, boundary clipping, observed
 open sessions, omitted backup events and unobserved idle blocking. KO/EN forms
@@ -138,11 +146,12 @@ inspection; its DB is real user data. No agent-run tests launch it.
    same executable project and `--data-dir "<absolute disposable folder>"`.
    Do not overwrite the existing SharedStoreData profile. Exit other app instances
    and F5. Check [DEV] and the actual DB path before any restore.
-3. Select a known earlier ZIP, choose keep-later, choose an external safety folder,
-   review and Cancel first. Confirm recording resumes without database replacement.
-4. Repeat and approve only a blocker-free plan. Confirm earlier data comes from
-   backup, later data remains, settings stay current, safety ZIP exists, and new
-   records continue. Exit/reopen the same sandbox profile and check persistence.
+3. Select a known earlier ZIP, choose keep-later, and analyze. Cancel from review
+   first. Confirm recording resumes without database replacement or a folder prompt.
+4. Repeat and approve only a blocker-free plan. Check folder selection appears
+   only with external ZIP checked; verify the requested ZIP exists after apply.
+   Confirm earlier data comes from backup, later data and settings remain, and
+   new records continue. Exit/reopen the same sandbox profile and check persistence.
 5. A blocked unknown/open session is a supported refusal, not permission to edit
    the SQLite file manually. Report diagnostics with personal data removed.
 

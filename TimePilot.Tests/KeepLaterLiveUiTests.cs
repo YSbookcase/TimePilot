@@ -35,12 +35,25 @@ public sealed class KeepLaterLiveUiTests
                 {
                     choice.Show();
                     var keep = Find<RadioButton>(choice, "restoreModeKeepLater");
+                    Assert.False(keep.Checked);
+                    Assert.False(Find<RadioButton>(choice, "restoreModeFullReplace").Checked);
+                    Assert.False(Find<Button>(choice, "continueFullRestore").Enabled);
+                    Assert.False(Find<Button>(choice, "analyzeRestore").Visible);
                     Assert.True(keep.Enabled);
                     keep.Checked = true;
                     Assert.False(Find<RadioButton>(choice, "restoreModeFullReplace").Checked);
                     var next = Find<Button>(choice, "continueFullRestore");
                     next.PerformClick();
                     Assert.Equal(RestoreModeChoice.KeepLater, choice.Choice);
+                }
+                using (var analysis = new KeepLaterLiveReviewForm(package with { ResultPath = "" }, (UiLanguage)language, requestBackupChoice: true))
+                {
+                    analysis.Show();
+                    Assert.True(analysis.CreateExternalBackup);
+                    Find<CheckBox>(analysis, "createExternalRestoreBackup").Checked = false;
+                    Assert.False(analysis.CreateExternalBackup);
+                    Find<CheckBox>(analysis, "confirmKeepLaterPolicy").Checked = true;
+                    Assert.True(Find<Button>(analysis, "applyKeepLaterRestore").Enabled);
                 }
                 using (var review = new KeepLaterLiveReviewForm(package, (UiLanguage)language))
                 {

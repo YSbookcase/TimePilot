@@ -19,6 +19,8 @@ internal sealed class KeepLaterPreparationCapture : IDisposable
     internal string SettingsSnapshot => Settings;
     internal DateTimeOffset? ReferenceAt => referenceAt;
     internal DateTimeOffset ObservedAt => observedAt;
+    internal string LiveWorkingDirectory => root;
+    internal KeepLaterNormalizedEvidence? NormalizedEvidence { get; set; }
 
     private KeepLaterPreparationCapture(string root, DateTimeOffset? referenceAt, DateTimeOffset observedAt, bool backupHasSettings)
     {
@@ -81,10 +83,14 @@ internal sealed class KeepLaterPreparationCapture : IDisposable
         if (disposed) return;
         disposed = true;
         // Exact owned files only; never recurse through a user-selected directory.
-        foreach (var path in new[] { Backup, Current, Settings })
+        foreach (var path in new[] { Backup, Current, Settings, Path.Combine(root, "normalized-backup.db"),
+            Path.Combine(root, "normalized-current.db"), Path.Combine(root, "result.db"), Path.Combine(root, "policy.json"),
+            Path.Combine(root, "original", "timepilot.db"), Path.Combine(root, "original", "settings.json") })
             foreach (var suffix in new[] { "", "-wal", "-shm", "-journal" })
                 try { File.Delete(path + suffix); }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        try { Directory.Delete(Path.Combine(root, "original"), recursive: false); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         try { Directory.Delete(root, recursive: false); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }

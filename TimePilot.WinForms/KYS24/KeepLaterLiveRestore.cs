@@ -34,13 +34,17 @@ internal static class KeepLaterLiveRestore
         var swapped = false;
         var directory = Path.GetDirectoryName(database)!;
         var incoming = Path.Combine(directory, "keep-later-incoming-" + Guid.NewGuid().ToString("N") + ".db");
-        using var safetyLease = new FileStream(package.SafetyPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        using var safetyLease = package.SafetyPath.Length == 0 ? null
+            : new FileStream(package.SafetyPath, FileMode.Open, FileAccess.Read, FileShare.Read);
         try
         {
             receipt = await Task.Run(() =>
             {
-                Require(package.SafetyPath, package.SafetyHash);
-                _ = new DataBackupService(package.DirectoryPath).InspectBackup(package.SafetyPath);
+                if (safetyLease is not null)
+                {
+                    Require(package.SafetyPath, package.SafetyHash);
+                    _ = new DataBackupService(package.DirectoryPath).InspectBackup(package.SafetyPath);
+                }
                 KeepLaterStagingBuilder.ValidateSnapshot(package.ResultPath);
                 Require(package.ResultPath, package.ResultHash);
                 Require(settings, package.SettingsHash);
@@ -88,7 +92,8 @@ internal static class KeepLaterLiveRestore
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
                     throw new KeepLaterRecoveryException($"Restore and recovery failed. Stop using the app and retain {package.DirectoryPath} and {Path.Combine(directory, receipt.RollbackFile)}.", new AggregateException(failure, recovery));
                 }
-                throw new InvalidOperationException($"Restore failed; the original database was restored. Safety backup: {package.SafetyPath}", failure);
+                var evidence = safetyLease is null ? Path.Combine(directory, receipt.RollbackFile) : package.SafetyPath;
+                throw new InvalidOperationException($"Restore failed; the original database was restored. Recovery copy: {evidence}", failure);
             }
             if (receipt is not null)
             {

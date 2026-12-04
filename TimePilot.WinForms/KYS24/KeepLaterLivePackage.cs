@@ -9,6 +9,7 @@ internal enum KeepLaterBuildStage { CheckSnapshots, AnalyzeRecords, BuildResult,
 internal sealed record RestoreSessionReview(bool FromBackup, string Table, long Id,
     DateTimeOffset Start, DateTimeOffset? End, DateTimeOffset? Last,
     DateTimeOffset? RetainedStart, DateTimeOffset? RetainedEnd, bool Blocked);
+internal sealed record KeepLaterNormalizedEvidence(IReadOnlyList<RestoreSessionReview> Sessions, int Adjusted, int Omitted, KeepLaterRestorePreview Preview);
 
 internal sealed record RestoreBackupAppOption(long Id, string Name, string? Path, string? Category, long? ReservedFor);
 internal sealed record RestoreAppReview(long Id, string Name, string? BackupPath, string? CurrentPath,
@@ -23,43 +24,47 @@ internal sealed record KeepLaterLivePackage(string DirectoryPath, string ResultP
     internal IReadOnlyList<RestoreBackupAppOption> BackupAppOptions { get; init; } = [];
 
     public static KeepLaterLivePackage Create(KeepLaterPreparationCapture capture, string sourceHash, string parent,
-        IReadOnlyDictionary<long, long>? appTargets = null, IProgress<KeepLaterBuildStage>? progress = null)
+        IReadOnlyDictionary<long, long>? appTargets = null, IProgress<KeepLaterBuildStage>? progress = null,
+        bool analysisOnly = false)
     {
         if (capture.ReferenceAt is not { } cutoff || cutoff > capture.ObservedAt)
             throw new InvalidDataException("A valid backup metadata cutoff is required.");
         progress?.Report(KeepLaterBuildStage.CheckSnapshots);
-        KeepLaterStagingBuilder.CheckReparsePoints(parent);
-        var root = Path.Combine(parent, "keep-later-" + Guid.NewGuid().ToString("N"));
+        var root = analysisOnly ? capture.LiveWorkingDirectory : Path.Combine(parent, "keep-later-" + Guid.NewGuid().ToString("N"));
+        KeepLaterStagingBuilder.CheckReparsePoints(root);
         Directory.CreateDirectory(root);
-        var original = Path.Combine(root, "original");
-        Directory.CreateDirectory(original);
-        File.Copy(capture.CurrentSnapshot, Path.Combine(original, "timepilot.db"));
-        File.Copy(capture.SettingsSnapshot, Path.Combine(original, "settings.json"));
         using (var settings = JsonDocument.Parse(File.ReadAllBytes(capture.SettingsSnapshot)))
             if (settings.RootElement.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Invalid current settings.");
-        KeepLaterStagingBuilder.ValidateSnapshot(Path.Combine(original, "timepilot.db"));
         var safety = Path.Combine(root, "before-restore.zip");
-        var backup = Path.Combine(root, "backup.db");
-        var current = Path.Combine(root, "current.db");
-        File.Copy(capture.BackupSnapshot, backup);
-        File.Copy(capture.CurrentSnapshot, current);
-        KeepLaterStagingBuilder.ValidateSnapshot(backup);
-        KeepLaterStagingBuilder.ValidateSnapshot(current);
-        progress?.Report(KeepLaterBuildStage.AnalyzeRecords);
-        var sessions = new List<RestoreSessionReview>();
-        var adjusted = Normalize(backup, cutoff, capture.ObservedAt, before: true, sessions, out var omitted)
-            + Normalize(current, cutoff, capture.ObservedAt, before: false, sessions, out _);
+        var backup = Path.Combine(root, "normalized-backup.db");
+        var current = Path.Combine(root, "normalized-current.db");
+        var evidence = analysisOnly ? capture.NormalizedEvidence : null;
+        if (evidence is null)
+        {
+            File.Copy(capture.BackupSnapshot, backup);
+            File.Copy(capture.CurrentSnapshot, current);
+            KeepLaterStagingBuilder.ValidateSnapshot(backup);
+            KeepLaterStagingBuilder.ValidateSnapshot(current);
+            progress?.Report(KeepLaterBuildStage.AnalyzeRecords);
+            var sessions = new List<RestoreSessionReview>();
+            var adjusted = Normalize(backup, cutoff, capture.ObservedAt, before: true, sessions, out var omitted)
+                + Normalize(current, cutoff, capture.ObservedAt, before: false, sessions, out _);
+            using var b = Open(backup);
+            using var c = Open(current);
+            evidence = new(sessions.AsReadOnly(), adjusted, omitted, KeepLaterRestorePreviewReader.Read(b, c, cutoff, capture.ObservedAt));
+            if (analysisOnly) capture.NormalizedEvidence = evidence;
+        }
+        else progress?.Report(KeepLaterBuildStage.AnalyzeRecords);
         KeepLaterRestorePreparation plan;
         RestoreAppReview[] appReview;
         RestoreBackupAppOption[] options;
         using (var b = Open(backup))
         using (var c = Open(current))
         {
-            var preview = KeepLaterRestorePreviewReader.Read(b, c, cutoff, capture.ObservedAt);
             var backupState = CategoryImportService.ReadState(b);
             var currentState = CategoryImportService.ReadState(c);
             var retainedApps = KeepLaterStagingBuilder.ReadRetainedCurrentApps(c, cutoff);
-            plan = KeepLaterRestorePreparation.Build(preview, backupState, currentState,
+            plan = KeepLaterRestorePreparation.Build(evidence.Preview, backupState, currentState,
                 HashShared(backup), HashShared(current), RestoreSettingsChoice.KeepCurrent,
                 retainedCurrentApps: retainedApps, appTargets: appTargets);
             var backupByName = backupState.Apps.ToDictionary(a => a.Process, StringComparer.OrdinalIgnoreCase);
@@ -83,19 +88,51 @@ internal sealed record KeepLaterLivePackage(string DirectoryPath, string ResultP
         }
         File.WriteAllText(Path.Combine(root, "policy.json"), JsonSerializer.Serialize(new
         {
-            Policy = BoundaryPolicy, Cutoff = cutoff, AdjustedSessions = adjusted, OmittedBackupRecords = omitted, plan.PlanSha256, plan.Blockers, plan.Warnings, plan.AppTargets
+            Policy = BoundaryPolicy, Cutoff = cutoff, AdjustedSessions = evidence.Adjusted, OmittedBackupRecords = evidence.Omitted, plan.PlanSha256, plan.Blockers, plan.Warnings, plan.AppTargets
         }));
         var result = Path.Combine(root, "result.db");
-        if (!plan.HasUnresolvedIssues)
+        var package = new KeepLaterLivePackage(root, result, "", sourceHash,
+            KeepLaterStagingBuilder.Hash(capture.SettingsSnapshot), "", "", plan, evidence.Adjusted, evidence.Omitted)
+        { SessionReview = evidence.Sessions, AppReview = Array.AsReadOnly(appReview), BackupAppOptions = Array.AsReadOnly(options) };
+        return analysisOnly || plan.HasUnresolvedIssues ? package : package.PrepareForApply(capture, safety, progress);
+    }
+
+    internal KeepLaterLivePackage PrepareForApply(KeepLaterPreparationCapture capture, string? externalZip,
+        IProgress<KeepLaterBuildStage>? progress = null)
+    {
+        if (Preparation.HasUnresolvedIssues) throw new InvalidOperationException("Unresolved restore blockers.");
+        progress?.Report(KeepLaterBuildStage.BuildResult);
+        var result = KeepLaterStagingBuilder.Build(Path.Combine(DirectoryPath, "normalized-backup.db"),
+            Path.Combine(DirectoryPath, "normalized-current.db"), ResultPath, Preparation);
+        if (externalZip is null) return this with { ResultHash = result.Sha256 };
+        KeepLaterStagingBuilder.CheckReparsePoints(externalZip);
+        progress?.Report(KeepLaterBuildStage.CreateSafetyBackup);
+        var original = Path.Combine(DirectoryPath, "original");
+        Directory.CreateDirectory(original);
+        File.Copy(capture.CurrentSnapshot, Path.Combine(original, "timepilot.db"));
+        File.Copy(capture.SettingsSnapshot, Path.Combine(original, "settings.json"));
+        if (KeepLaterStagingBuilder.Hash(Path.Combine(original, "settings.json")) != SettingsHash)
+            throw new InvalidDataException("Captured settings changed before safety backup.");
+        KeepLaterStagingBuilder.ValidateSnapshot(Path.Combine(original, "timepilot.db"));
+        var stagedZip = Path.Combine(DirectoryPath, "safety-staging.zip");
+        // Keep the final filename exclusive; never replace an existing user backup.
+        try
         {
-            progress?.Report(KeepLaterBuildStage.BuildResult);
-            KeepLaterStagingBuilder.Build(backup, current, result, plan);
-            progress?.Report(KeepLaterBuildStage.CreateSafetyBackup);
-            new DataBackupService(original).CreateBackup(safety, DateTimeOffset.UtcNow);
+            var service = new DataBackupService(original);
+            service.CreateBackup(stagedZip, DateTimeOffset.UtcNow);
+            var temp = externalZip + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            using (var reserved = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
+            try
+            {
+                File.Copy(stagedZip, temp, overwrite: true);
+                var hash = KeepLaterStagingBuilder.Hash(temp);
+                if (hash != KeepLaterStagingBuilder.Hash(stagedZip)) throw new InvalidDataException("Safety backup copy changed.");
+                File.Move(temp, externalZip, overwrite: false);
+                return this with { ResultHash = result.Sha256, SafetyPath = externalZip, SafetyHash = hash };
+            }
+            finally { File.Delete(temp); }
         }
-        return new(root, result, File.Exists(result) ? KeepLaterStagingBuilder.Hash(result) : "", sourceHash,
-            KeepLaterStagingBuilder.Hash(capture.SettingsSnapshot), safety, File.Exists(safety) ? KeepLaterStagingBuilder.Hash(safety) : "", plan, adjusted, omitted)
-        { SessionReview = sessions.AsReadOnly(), AppReview = Array.AsReadOnly(appReview), BackupAppOptions = Array.AsReadOnly(options) };
+        finally { File.Delete(stagedZip); }
     }
 
     // Normalize copies, never the live DB. No end time is invented for an unobserved open session.

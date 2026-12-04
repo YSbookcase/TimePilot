@@ -43,6 +43,7 @@ namespace TimePilot.WinForms
             this.plan = plan;
             this.prepareFrozen = prepareFrozen;
             this.allowKeepLater = allowKeepLater;
+            if (allowKeepLater) selectedMode = RestoreModeChoice.Cancel;
             this.detailedComparisonLoader = detailedComparisonLoader;
             this.confirmReanalysis = confirmReanalysis ?? (() => CenteredMessageDialog.Show(this,
                 isEnglish
@@ -110,7 +111,7 @@ namespace TimePilot.WinForms
                     ? "The fastest restore method. Replace the current database and settings with this backup. Records, apps, categories, and settings changed after the backup can disappear from the current data."
                     : "가장 빠른 복원 방식입니다. 현재 사용 기록 데이터베이스와 설정을 백업 파일의 내용으로 대체합니다. 백업 이후 쌓인 기록, 앱 정보, 분류, 설정 변경은 현재 데이터에서 사라질 수 있습니다.",
                 enabled: true,
-                selected: true,
+                selected: !allowKeepLater,
                 descriptionLabel: out _, mode: RestoreModeChoice.FullReplace), 0, 0);
             modesPanel.Controls.Add(CreateModePanel(
                 isEnglish ? "Return to backup state and keep later records" : "백업 상태로 되돌리되 이후 기록 유지",
@@ -130,7 +131,7 @@ namespace TimePilot.WinForms
             restoreWarning.AutoSize = false;
             restoreWarning.Dock = DockStyle.Fill;
             restoreWarning.Name = "fullRestoreWarning";
-            restoreWarning.Text = UiText.Main.DataRestoreWarningFor(language);
+            restoreWarning.Text = allowKeepLater ? (isEnglish ? "Select a restore method." : "복원 방식을 선택하세요.") : UiText.Main.DataRestoreWarningFor(language);
 
             var buttonPanel = new FlowLayoutPanel
             {
@@ -141,7 +142,8 @@ namespace TimePilot.WinForms
             };
 
             continueButton.Name = "continueFullRestore";
-            continueButton.Text = isEnglish ? "Continue full restore" : "전체 복원 계속";
+            continueButton.Text = allowKeepLater ? (isEnglish ? "Continue" : "계속") : (isEnglish ? "Continue full restore" : "전체 복원 계속");
+            continueButton.Enabled = selectedMode != RestoreModeChoice.Cancel;
             continueButton.AutoSize = true;
             continueButton.DialogResult = DialogResult.OK;
             continueButton.Click += (_, _) => Choice = selectedMode;
@@ -172,6 +174,8 @@ namespace TimePilot.WinForms
             buttonPanel.Controls.Add(continueButton);
             buttonPanel.Controls.Add(detailedAnalysisButton);
             buttonPanel.Controls.Add(keepLaterPreviewButton);
+            if (allowKeepLater && detailedComparisonLoader is null)
+                detailedAnalysisButton.Visible = keepLaterPreviewButton.Visible = false;
 
             AcceptButton = prepareFrozen is null && !allowKeepLater ? continueButton : cancelButton;
             if (prepareFrozen is not null || allowKeepLater) Shown += (_, _) => cancelButton.Focus();
@@ -188,8 +192,8 @@ namespace TimePilot.WinForms
             analysisPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, prepareFrozen is null ? 0 : 36));
             analysisStatusLabel.Name = "restoreAnalysisStatus";
             analysisStatusLabel.Dock = DockStyle.Fill;
-            analysisStatusLabel.Text = isEnglish ? "Select Detailed analysis to compare records. No data will be changed."
-                : "상세 분석을 누르면 기록을 비교합니다. 데이터는 변경하지 않습니다.";
+            analysisStatusLabel.Text = allowKeepLater && detailedComparisonLoader is null ? "" : isEnglish
+                ? "Select Detailed analysis to compare records. No data will be changed." : "상세 분석을 누르면 기록을 비교합니다. 데이터는 변경하지 않습니다.";
             analysisProgressBar.Name = "restoreAnalysisProgress";
             analysisProgressBar.Dock = DockStyle.Fill;
             analysisProgressBar.Style = ProgressBarStyle.Marquee;
@@ -246,12 +250,13 @@ namespace TimePilot.WinForms
                     selectedMode = value;
                     foreach (var other in modeButtons) if (other != radioButton) other.Checked = false;
                     continueButton.Text = value == RestoreModeChoice.KeepLater
-                        ? (isEnglish ? "Continue keep-later restore" : "이후 기록 유지 복원 계속")
+                        ? (isEnglish ? "Analyze restore" : "복원 분석")
                         : (isEnglish ? "Continue full restore" : "전체 복원 계속");
                     restoreWarning.Text = value == RestoreModeChoice.KeepLater
-                        ? (isEnglish ? "Recording pauses until review and restore finish. Current settings are kept. A safety backup is required; conflicts can block application."
-                            : "검토·적용이 끝날 때까지 기록을 일시 중지합니다. 현재 설정은 유지합니다. 안전 백업은 필수이며, 충돌이 있으면 적용을 차단합니다.")
+                        ? (isEnglish ? "Recording pauses during analysis and review. Current settings are kept. Conflicts can block application."
+                            : "분석·검토 중 기록을 일시 중지합니다. 현재 설정은 유지하며 충돌이 있으면 적용을 차단합니다.")
                         : UiText.Main.DataRestoreWarningFor(language);
+                    continueButton.Enabled = true;
                 };
             }
 
@@ -300,6 +305,7 @@ namespace TimePilot.WinForms
         {
             if (plan.DetailedComparison is not { } comparison)
             {
+                if (allowKeepLater && detailedComparisonLoader is null) return "";
                 if (detailedAnalysisAttempted)
                 {
                     return isEnglish

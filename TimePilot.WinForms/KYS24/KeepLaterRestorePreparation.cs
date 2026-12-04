@@ -32,6 +32,8 @@ internal sealed class KeepLaterRestorePreparation
     internal IReadOnlyDictionary<long, long> AppTargets { get; }
     internal int BackupOpenSessions => preview.Tables.Sum(t => t.Backup.Open);
     internal int CurrentOpenSessions => preview.Tables.Sum(t => t.Current.Open);
+    internal DateTimeOffset? BackupEarliest => preview.Tables.Min(t => t.Backup.Earliest);
+    internal DateTimeOffset? CurrentEarliest => preview.Tables.Min(t => t.Current.Earliest);
 
     private KeepLaterRestorePreparation(string backupHash, string currentHash, KeepLaterRestorePreview preview,
         RestoreSettingsChoice settings, List<RestoreRecordSelection> records, List<RestoreIdentityMapping> categories,

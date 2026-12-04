@@ -11,6 +11,46 @@ public sealed class KeepLaterLiveRestoreTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task AnalysisReusesWorkspaceAndApplyAlwaysRetainsInternalRollback(bool exportZip)
+    {
+        using var f = new CategoryImportFixture();
+        KeepLaterStagingBuilderTests.Populate(f);
+        WriteBackup(f);
+        var original = KeepLaterLiveRestore.Seal(f.TargetDb);
+        var external = Path.Combine(f.Root, "chosen.zip");
+        string root;
+        using (var capture = KeepLaterPreparationCapture.Capture(f.Zip, f.TargetDb, f.Settings, f.Now.AddDays(1)))
+        {
+            var first = KeepLaterLivePackage.Create(capture, original, f.Root, analysisOnly: true);
+            root = first.DirectoryPath;
+            var evidence = capture.NormalizedEvidence;
+            var second = KeepLaterLivePackage.Create(capture, original, f.Root, analysisOnly: true);
+            Assert.Same(evidence, capture.NormalizedEvidence);
+            Assert.Equal(root, second.DirectoryPath);
+            Assert.Equal(first.Preparation.PlanSha256, second.Preparation.PlanSha256);
+            Assert.False(File.Exists(second.ResultPath));
+            Assert.Empty(Directory.GetFiles(root, "*.zip"));
+            var ready = second.PrepareForApply(capture, exportZip ? external : null);
+            Assert.Equal(exportZip, File.Exists(external));
+            if (exportZip) Assert.True(new DataBackupService(f.Root).InspectBackup(external).HasSettings);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => ApplyWithOneReopenFailure(ready, f));
+            Assert.Equal(original, f.Hash(f.TargetDb));
+            Assert.Single(Directory.GetFiles(Path.GetDirectoryName(f.TargetDb)!, "*.keep-later-rollback-*.db"));
+        }
+        Assert.False(Directory.Exists(root));
+        Assert.Equal(exportZip, File.Exists(external));
+    }
+
+    private static Task ApplyWithOneReopenFailure(KeepLaterLivePackage package, CategoryImportFixture f)
+    {
+        var calls = 0;
+        return KeepLaterLiveRestore.ApplyAsync(package, f.TargetDb, f.Settings, () => ++calls == 1
+            ? Task.FromException(new IOException("Synthetic reopen failure")) : Task.CompletedTask, () => { });
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public void ExplicitAppChoiceRemapsRetainedRecordsToSelectedBackupApp(bool alternate)
     {
         using var f = new CategoryImportFixture();
@@ -121,13 +161,18 @@ public sealed class KeepLaterLiveRestoreTests
     internal static KeepLaterLivePackage Package(CategoryImportFixture f, IReadOnlyDictionary<long, long>? appTargets = null,
         IProgress<KeepLaterBuildStage>? progress = null)
     {
+        WriteBackup(f);
+        var hash = KeepLaterLiveRestore.Seal(f.TargetDb);
+        using var capture = KeepLaterPreparationCapture.Capture(f.Zip, f.TargetDb, f.Settings, f.Now.AddDays(1));
+        return KeepLaterLivePackage.Create(capture, hash, Path.Combine(f.Root, "safety"), appTargets, progress);
+    }
+
+    private static void WriteBackup(CategoryImportFixture f)
+    {
         f.BuildZip();
         using (var zip = ZipFile.Open(f.Zip, ZipArchiveMode.Update))
         using (var writer = new StreamWriter(zip.CreateEntry("metadata.json").Open()))
             writer.Write(JsonSerializer.Serialize(new DataBackupMetadata(1, f.Now.AddHours(1), f.Now.AddHours(1), "synthetic")));
-        var hash = KeepLaterLiveRestore.Seal(f.TargetDb);
-        using var capture = KeepLaterPreparationCapture.Capture(f.Zip, f.TargetDb, f.Settings, f.Now.AddDays(1));
-        return KeepLaterLivePackage.Create(capture, hash, Path.Combine(f.Root, "safety"), appTargets, progress);
     }
 
     private static object? Scalar(string path, string sql)

@@ -45,9 +45,7 @@ namespace TimePilot.WinForms
 
             using var restoreModeChoiceForm = new RestoreModeChoiceForm(
                 settings.UiLanguage,
-                plan,
-                progress => service.InspectBackupDetailedComparison(dialog.FileName, progress: progress),
-                prepareFrozen: owner => ReviewFrozenRestoreAsync(owner, dialog.FileName), allowKeepLater: true);
+                plan, allowKeepLater: true);
             restoreModeChoiceForm.Icon = Icon;
             if (restoreModeChoiceForm.ShowDialog(this) != DialogResult.OK)
                 return;

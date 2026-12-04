@@ -8,23 +8,10 @@ public partial class Form1
     {
         if (isExportRunning || isAutomaticBackupRunning || storage is null || isClosing) return;
         var en = settings.UiLanguage == UiLanguage.English;
-        using var folder = new FolderBrowserDialog
-        {
-            Description = en ? "Choose a private safety-backup folder outside app storage" : "앱 저장소 외부의 개인 안전 백업 폴더를 선택하세요",
-            UseDescriptionForTitle = true
-        };
-        if (folder.ShowDialog(this) != DialogResult.OK) return;
-        try { BackupRemovalPreparation.ForCurrentApp().ValidateDestination(Path.Combine(folder.SelectedPath, "keep-later-safety-" + Guid.NewGuid().ToString("N") + ".zip")); }
-        catch (Exception ex)
-        {
-            CenteredMessageDialog.Show(this, ex.Message, en ? "Safety backup folder" : "안전 백업 폴더", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            return;
-        }
         if (CenteredMessageDialog.Show(this, en
             ? "Recording will pause while the result is built and reviewed. Applying requires another confirmation. Current settings will be kept. Continue?"
             : "결과 생성·검토가 끝날 때까지 기록을 중지합니다. 실제 적용은 다음 확인 화면에서 별도로 승인합니다. 현재 설정은 유지합니다. 계속할까요?",
             en ? "Keep-later restore" : "이후 기록 유지 복원", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
-        var parent = folder.SelectedPath;
         var sessionsEnded = false;
         var recoveryUncertain = false;
         KeepLaterPreparationCapture? capture = null;
@@ -56,23 +43,47 @@ public partial class Form1
             capture = await Task.Run(() => KeepLaterPreparationCapture.Capture(zip, AppDataPaths.DatabasePath, AppDataPaths.SettingsPath, DateTimeOffset.UtcNow));
             var appTargets = new Dictionary<long, long>();
             KeepLaterLivePackage package;
+            string? externalZip = null;
+            var buildProgress = new Progress<KeepLaterBuildStage>(stage =>
+            {
+                if (!progressForm.IsDisposed && progressForm.Visible)
+                    progressForm.SetStatus(KeepLaterBuildStatus(stage, en));
+            });
             while (true)
             {
                 var decisions = new Dictionary<long, long>(appTargets);
-                var buildProgress = new Progress<KeepLaterBuildStage>(stage =>
-                {
-                    if (!progressForm.IsDisposed && progressForm.Visible)
-                        progressForm.SetStatus(KeepLaterBuildStatus(stage, en));
-                });
-                package = await Task.Run(() => KeepLaterLivePackage.Create(capture, originalHash, parent, decisions, buildProgress));
+                package = await Task.Run(() => KeepLaterLivePackage.Create(capture, originalHash, capture.LiveWorkingDirectory,
+                    decisions, buildProgress, analysisOnly: true));
                 if (isClosing) return;
                 progressForm.Hide();
                 // Restore decisions remain editable, but actual apply always requires a fresh confirmation.
                 isExportRunning = false;
                 UpdateWaitCursor();
-                using var review = new KeepLaterLiveReviewForm(package, settings.UiLanguage);
+                using var review = new KeepLaterLiveReviewForm(package, settings.UiLanguage, requestBackupChoice: true);
                 var action = review.ShowDialog(this);
-                if (action == DialogResult.OK) break;
+                if (action == DialogResult.OK)
+                {
+                    externalZip = null;
+                    if (review.CreateExternalBackup)
+                    {
+                        using var folder = new FolderBrowserDialog
+                        {
+                            Description = en ? "Choose a private safety-backup folder outside app storage" : "앱 저장소 외부의 개인 안전 백업 폴더를 선택하세요",
+                            UseDescriptionForTitle = true
+                        };
+                        if (folder.ShowDialog(this) != DialogResult.OK) return;
+                        externalZip = BackupRemovalPreparation.ForCurrentApp().ValidateDestination(Path.Combine(folder.SelectedPath,
+                            $"ActiveLogbook-before-restore-{DateTime.Now:yyyy-MM-dd-HHmmss}-{Guid.NewGuid():N}.zip"));
+                    }
+                    var backupSummary = externalZip is null
+                        ? (en ? "No separate ZIP will be saved. The internal rollback copy will still be kept." : "별도 ZIP은 저장하지 않습니다. 내부 복구 사본은 남습니다.")
+                        : (en ? "A safety backup ZIP will be saved before applying:\r\n" : "적용 전에 안전 백업 ZIP을 저장합니다:\r\n") + externalZip;
+                    var warning = en ? "Replace current records before the backup cutoff with backup records? Current records missing from the backup will not be carried over in that period.\r\n\r\n"
+                        : "백업 기준 시각 이전의 현재 기록을 백업 기록으로 교체할까요? 이 기간에 백업에 없는 현재 기록은 남지 않습니다.\r\n\r\n";
+                    if (MessageBox.Show(this, warning + backupSummary, review.Text, MessageBoxButtons.OKCancel,
+                        MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.OK) return;
+                    break;
+                }
                 if (action != DialogResult.Retry || review.AppSelection is not { } selected) return;
                 appTargets[selected.CurrentId] = selected.BackupId;
                 SetExportRunning(true, en ? "Recalculating restore with the selected app..." : "선택한 앱 연결로 복원 결과를 다시 계산 중...");
@@ -80,15 +91,20 @@ public partial class Form1
                 progressForm.ShowCentered(this);
             }
             if (isClosing) return;
-            SetExportRunning(true, en ? "Applying and reopening restored data..." : "복원 적용 및 데이터 재시작 중...");
-            progressForm.SetStatus(en ? "Applying the restore and reopening the database..." : "복원 결과를 적용하고 DB를 다시 여는 중…");
+            SetExportRunning(true, en ? "Building restore result..." : "복원 결과 생성 중…");
+            progressForm.SetStatus(KeepLaterBuildStatus(KeepLaterBuildStage.BuildResult, en));
             progressForm.ShowCentered(this);
+            var analyzed = package;
+            package = await Task.Run(() => analyzed.PrepareForApply(capture, externalZip, buildProgress));
+            if (isClosing) return;
+            progressForm.SetStatus(en ? "Applying the restore and reopening the database..." : "복원 결과를 적용하고 DB를 다시 여는 중…");
             await KeepLaterLiveRestore.ApplyAsync(package, AppDataPaths.DatabasePath, AppDataPaths.SettingsPath,
                 () => { if (!isClosing) ReinitializeStorageAfterDataRestore(DateTimeOffset.UtcNow); return Task.CompletedTask; }, CloseKeepLaterStorage);
             progressForm.Hide();
             if (storage is not null && !isClosing) sampleTimer.Start();
             CenteredMessageDialog.Show(this,
-                (en ? "Keep-later restore completed. Safety backup:\r\n" : "이후 기록 유지 복원이 완료됐습니다. 안전 백업:\r\n") + package.SafetyPath,
+                (en ? "Keep-later restore completed." : "이후 기록 유지 복원이 완료됐습니다.")
+                    + (externalZip is null ? "" : (en ? "\r\nSafety backup: " : "\r\n안전 백업: ") + package.SafetyPath),
                 en ? "Keep-later restore" : "이후 기록 유지 복원", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (Exception ex)
@@ -100,7 +116,7 @@ public partial class Form1
         }
         finally
         {
-            capture?.Dispose();
+            if (!recoveryUncertain) capture?.Dispose();
             if (sessionsEnded && storage is null && !recoveryUncertain && !isClosing)
             {
                 try { ReinitializeStorageAfterDataRestore(DateTimeOffset.UtcNow, afterRestore: false); }

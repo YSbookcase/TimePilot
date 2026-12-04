@@ -5,8 +5,10 @@ namespace TimePilot.WinForms;
 internal sealed class KeepLaterLiveReviewForm : Form
 {
     internal (long CurrentId, long BackupId)? AppSelection { get; private set; }
+    private readonly CheckBox externalBackup = new() { Name = "createExternalRestoreBackup", AutoSize = true, Checked = true };
+    internal bool CreateExternalBackup => externalBackup.Checked;
 
-    internal KeepLaterLiveReviewForm(KeepLaterLivePackage package, UiLanguage language)
+    internal KeepLaterLiveReviewForm(KeepLaterLivePackage package, UiLanguage language, bool requestBackupChoice = false)
     {
         var en = language == UiLanguage.English;
         Text = en ? "Confirm keep-later restore" : "이후 기록 유지 복원 확인";
@@ -18,7 +20,7 @@ internal sealed class KeepLaterLiveReviewForm : Form
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), ColumnCount = 1, RowCount = 4 };
         layout.RowStyles.Add(new(SizeType.Absolute, 60));
         layout.RowStyles.Add(new(SizeType.Percent, 100));
-        layout.RowStyles.Add(new(SizeType.Absolute, 48));
+        layout.RowStyles.Add(new(SizeType.Absolute, requestBackupChoice && !package.Preparation.HasUnresolvedIssues ? 66 : 48));
         layout.RowStyles.Add(new(SizeType.Absolute, 40));
         var plan = package.Preparation;
         var blocked = plan.HasUnresolvedIssues;
@@ -27,16 +29,24 @@ internal sealed class KeepLaterLiveReviewForm : Form
                 : "이 복원은 적용할 수 없습니다. DB를 교체하거나 안전 백업 ZIP을 만들지 않았습니다. 창을 닫으면 기록을 재개합니다.") : en
             ? "Recording is paused until you apply or cancel. This replaces the database, not just a preview. Current settings are kept. A verified safety backup has been created."
             : "적용하거나 취소할 때까지 기록이 중지됩니다. 미리보기가 아니라 실제 DB를 교체합니다. 현재 설정은 유지하며 검증된 안전 백업을 생성했습니다." }, 0, 0);
+        if (!blocked && requestBackupChoice && layout.GetControlFromPosition(0, 0) is Label notice)
+            notice.Text = en ? "Review the analysis before applying. Recording is paused. Current settings are kept. The app always keeps an internal rollback copy when applying."
+                : "적용 전 분석 결과를 확인하세요. 기록은 일시 중지 중이며 현재 설정은 유지됩니다. 적용할 때 내부 복구 사본은 항상 남깁니다.";
         var summary = new List<string>
         {
             en ? $"Backup cutoff: {Format(plan.ReferenceAt)}" : $"백업 기준 시각: {Format(plan.ReferenceAt)}",
             en ? $"Records retained: {plan.Records.Sum(r => (long)r.BackupBefore):N0} from backup / {plan.Records.Sum(r => (long)r.CurrentAtOrAfter):N0} from current data"
                 : $"남길 기록: 백업 {plan.Records.Sum(r => (long)r.BackupBefore):N0}개 / 현재 {plan.Records.Sum(r => (long)r.CurrentAtOrAfter):N0}개",
+            en ? $"Records from the current DB in the replaced period: {plan.Records.Sum(r => (long)r.CurrentBeforeReplaced):N0}" : $"백업으로 교체하는 기간의 현재 기록: {plan.Records.Sum(r => (long)r.CurrentBeforeReplaced):N0}개",
+            en ? $"First record in backup: {Format(plan.BackupEarliest)} | First current record: {Format(plan.CurrentEarliest)}" : $"백업의 첫 기록: {Format(plan.BackupEarliest)} | 현재 DB의 첫 기록: {Format(plan.CurrentEarliest)}",
             en ? $"Blocking reasons: {plan.Blockers.Count} | Warnings: {plan.Warnings.Count}" : $"적용 차단 사유 {plan.Blockers.Count}개 | 주의 사항 {plan.Warnings.Count}개",
             ""
         };
         summary.AddRange(plan.Blockers.Select(code => "- " + BlockerLabel(code, en)));
-        if (!blocked) summary.Add((en ? "Safety backup: " : "안전 백업: ") + package.SafetyPath);
+        if (plan.CurrentEarliest is { } first && first < plan.ReferenceAt && (plan.BackupEarliest is null || first < plan.BackupEarliest))
+            summary.Insert(0, en ? "Warning: the backup does not cover the earliest current records. Those records will not be carried over."
+                : "주의: 백업 범위가 현재 기록보다 늦게 시작합니다. 백업에 없는 앞부분의 현재 기록은 남지 않습니다.");
+        if (!blocked && !requestBackupChoice) summary.Add((en ? "Safety backup: " : "안전 백업: ") + package.SafetyPath);
         var lines = new List<string>
         {
             en ? $"Boundary-adjusted/observed-end sessions: {package.AdjustedSessions}" : $"경계 조정·관측 종료 처리 세션: {package.AdjustedSessions}개",
@@ -55,7 +65,7 @@ internal sealed class KeepLaterLiveReviewForm : Form
         lines.Add(en ? "Warnings:" : "주의 사항:");
         lines.AddRange(plan.Warnings.Select(s => "- " + s));
         lines.AddRange(plan.Records.Select(r => $"{r.Table}: {(en ? "backup before / current later" : "백업 이전 / 현재 이후")} = {r.BackupBefore} / {r.CurrentAtOrAfter}"));
-        if (!blocked) lines.Add("\r\n" + (en ? "Safety backup: " : "안전 백업: ") + package.SafetyPath);
+        if (!blocked && !requestBackupChoice) lines.Add("\r\n" + (en ? "Safety backup: " : "안전 백업: ") + package.SafetyPath);
         var tabs = new TabControl { Name = "liveRestoreReviewTabs", Dock = DockStyle.Fill };
         tabs.TabPages.Add(TextPage(en ? "Summary" : "요약", "liveRestoreSummary", summary));
         tabs.TabPages.Add(SessionPage(package, en, unresolved: false));
@@ -66,11 +76,23 @@ internal sealed class KeepLaterLiveReviewForm : Form
         var consent = new CheckBox { Name = "confirmKeepLaterPolicy", Dock = DockStyle.Fill, Enabled = !blocked, Text = en
             ? "I understand the boundary/metadata policy and approve replacing this paused database."
             : "경계·앱 분류 정보 처리 규칙을 확인했으며 현재 중지된 DB 교체에 동의합니다." };
-        layout.Controls.Add(consent, 0, 2);
+        if (requestBackupChoice && !blocked)
+        {
+            var options = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
+            options.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
+            options.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            externalBackup.Text = en ? "Save a separate safety backup ZIP" : "별도 안전 백업 ZIP 저장";
+            options.Controls.Add(externalBackup, 0, 0);
+            options.Controls.Add(consent, 0, 1);
+            layout.Controls.Add(options, 0, 2);
+        }
+        else layout.Controls.Add(consent, 0, 2);
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft };
         var cancel = new Button { AutoSize = true, Text = blocked ? (en ? "Close" : "닫기") : (en ? "Cancel" : "취소"), DialogResult = DialogResult.Cancel };
-        var apply = new Button { Name = "applyKeepLaterRestore", AutoSize = true, Text = en ? "Apply restore" : "복원 적용", Enabled = false, DialogResult = DialogResult.OK };
-        consent.CheckedChanged += (_, _) => apply.Enabled = consent.Checked && !plan.HasUnresolvedIssues && File.Exists(package.ResultPath);
+        var apply = new Button { Name = "applyKeepLaterRestore", AutoSize = true,
+            Text = requestBackupChoice ? (en ? "Continue to confirmation" : "최종 확인으로 계속") : (en ? "Apply restore" : "복원 적용"),
+            Enabled = false, DialogResult = DialogResult.OK };
+        consent.CheckedChanged += (_, _) => apply.Enabled = consent.Checked && !blocked && (requestBackupChoice || File.Exists(package.ResultPath));
         buttons.Controls.Add(cancel);
         buttons.Controls.Add(apply);
         layout.Controls.Add(buttons, 0, 3);
