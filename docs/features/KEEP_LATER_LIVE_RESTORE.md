@@ -14,6 +14,10 @@ data. Final approval is explicit and defaults to Cancel, not Apply.
 Conflicting background view reads are drained before storage closes, new refreshes
 are gated during review, and cached/pre-restore query generations are invalidated
 before displaying the reopened database.
+After pause confirmation, a foreground progress dialog shows the current stage
+while capture, analysis, result validation, or safety ZIP creation runs. The bar
+is indeterminate. The dialog hides before review and reappears for recalculation
+or application. A blocked plan never reports safety ZIP creation.
 
 The final window shows cutoff, adjusted session count, backup records excluded
 at/after cutoff, retained counts, conflicts/warnings and safety ZIP location.

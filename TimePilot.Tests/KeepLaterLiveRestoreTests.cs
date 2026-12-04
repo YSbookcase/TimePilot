@@ -118,7 +118,8 @@ public sealed class KeepLaterLiveRestoreTests
         Assert.Equal(before, f.Hash(f.TargetDb));
     }
 
-    internal static KeepLaterLivePackage Package(CategoryImportFixture f, IReadOnlyDictionary<long, long>? appTargets = null)
+    internal static KeepLaterLivePackage Package(CategoryImportFixture f, IReadOnlyDictionary<long, long>? appTargets = null,
+        IProgress<KeepLaterBuildStage>? progress = null)
     {
         f.BuildZip();
         using (var zip = ZipFile.Open(f.Zip, ZipArchiveMode.Update))
@@ -126,7 +127,7 @@ public sealed class KeepLaterLiveRestoreTests
             writer.Write(JsonSerializer.Serialize(new DataBackupMetadata(1, f.Now.AddHours(1), f.Now.AddHours(1), "synthetic")));
         var hash = KeepLaterLiveRestore.Seal(f.TargetDb);
         using var capture = KeepLaterPreparationCapture.Capture(f.Zip, f.TargetDb, f.Settings, f.Now.AddDays(1));
-        return KeepLaterLivePackage.Create(capture, hash, Path.Combine(f.Root, "safety"), appTargets);
+        return KeepLaterLivePackage.Create(capture, hash, Path.Combine(f.Root, "safety"), appTargets, progress);
     }
 
     private static object? Scalar(string path, string sql)
@@ -143,7 +144,10 @@ public sealed class KeepLaterLiveRestoreTests
     {
         using var f = new CategoryImportFixture();
         KeepLaterStagingBuilderTests.Populate(f);
-        var package = Package(f);
+        var stages = new BuildStages();
+        var package = Package(f, progress: stages);
+        Assert.Equal(new[] { KeepLaterBuildStage.CheckSnapshots, KeepLaterBuildStage.AnalyzeRecords,
+            KeepLaterBuildStage.BuildResult, KeepLaterBuildStage.CreateSafetyBackup }, stages.Values);
         var before = f.Hash(f.TargetDb);
         var settings = f.Hash(f.Settings);
         var reopened = false;
@@ -316,7 +320,9 @@ public sealed class KeepLaterLiveRestoreTests
         f.Execute(inBackup ? f.SourceDb : f.TargetDb,
             "INSERT INTO idle_sessions(started_at,threshold_ms) VALUES('2026-11-22T00:00:00Z',60000);");
         var original = f.Hash(f.TargetDb);
-        var package = Package(f);
+        var stages = new BuildStages();
+        var package = Package(f, progress: stages);
+        Assert.Equal(new[] { KeepLaterBuildStage.CheckSnapshots, KeepLaterBuildStage.AnalyzeRecords }, stages.Values);
         Assert.Contains("open-sessions", package.Preparation.Blockers);
         Assert.Equal(inBackup ? 1 : 0, package.Preparation.BackupOpenSessions);
         Assert.Equal(inBackup ? 0 : 1, package.Preparation.CurrentOpenSessions);
@@ -328,5 +334,11 @@ public sealed class KeepLaterLiveRestoreTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => KeepLaterLiveRestore.ApplyAsync(package, f.TargetDb, f.Settings,
             () => throw new Xunit.Sdk.XunitException("Blocked restore must not reopen storage."), () => { }));
         Assert.Equal(original, f.Hash(f.TargetDb));
+    }
+
+    private sealed class BuildStages : IProgress<KeepLaterBuildStage>
+    {
+        public List<KeepLaterBuildStage> Values { get; } = [];
+        public void Report(KeepLaterBuildStage value) => Values.Add(value);
     }
 }

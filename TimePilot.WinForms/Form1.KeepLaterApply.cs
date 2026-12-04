@@ -34,8 +34,13 @@ public partial class Form1
         viewRefreshGeneration.Invalidate();
         try
         {
+            using var progressForm = new OperationProgressForm(
+                en ? "Keep-later restore" : "이후 기록 유지 복원",
+                en ? "Pausing recording and finishing pending reads..." : "기록을 일시 중지하고 진행 중인 조회를 마무리하는 중…");
             SetExportRunning(true, en ? "Pausing recording and building restore result..." : "기록 중지 후 복원 결과 생성 중...");
             sampleTimer.Stop();
+            progressForm.ShowCentered(this);
+            await Task.Delay(50);
             var deadline = DateTimeOffset.UtcNow.AddSeconds(15);
             while (isProcessRuntimeSampleRunning || isViewRefreshRunning)
             {
@@ -46,6 +51,7 @@ public partial class Form1
             sessionsEnded = true;
             EndCurrentTrackingSessions(DateTimeOffset.UtcNow, "keep-later-restore");
             CloseKeepLaterStorage();
+            progressForm.SetStatus(en ? "Capturing copies of the backup and current records..." : "백업과 현재 기록의 작업용 복사본을 만드는 중…");
             var originalHash = await Task.Run(() => KeepLaterLiveRestore.Seal(AppDataPaths.DatabasePath));
             capture = await Task.Run(() => KeepLaterPreparationCapture.Capture(zip, AppDataPaths.DatabasePath, AppDataPaths.SettingsPath, DateTimeOffset.UtcNow));
             var appTargets = new Dictionary<long, long>();
@@ -53,8 +59,14 @@ public partial class Form1
             while (true)
             {
                 var decisions = new Dictionary<long, long>(appTargets);
-                package = await Task.Run(() => KeepLaterLivePackage.Create(capture, originalHash, parent, decisions));
+                var buildProgress = new Progress<KeepLaterBuildStage>(stage =>
+                {
+                    if (!progressForm.IsDisposed && progressForm.Visible)
+                        progressForm.SetStatus(KeepLaterBuildStatus(stage, en));
+                });
+                package = await Task.Run(() => KeepLaterLivePackage.Create(capture, originalHash, parent, decisions, buildProgress));
                 if (isClosing) return;
+                progressForm.Hide();
                 // Restore decisions remain editable, but actual apply always requires a fresh confirmation.
                 isExportRunning = false;
                 UpdateWaitCursor();
@@ -64,11 +76,16 @@ public partial class Form1
                 if (action != DialogResult.Retry || review.AppSelection is not { } selected) return;
                 appTargets[selected.CurrentId] = selected.BackupId;
                 SetExportRunning(true, en ? "Recalculating restore with the selected app..." : "선택한 앱 연결로 복원 결과를 다시 계산 중...");
+                progressForm.SetStatus(en ? "Recalculating with the selected app..." : "선택한 앱 연결을 반영하는 중…");
+                progressForm.ShowCentered(this);
             }
             if (isClosing) return;
             SetExportRunning(true, en ? "Applying and reopening restored data..." : "복원 적용 및 데이터 재시작 중...");
+            progressForm.SetStatus(en ? "Applying the restore and reopening the database..." : "복원 결과를 적용하고 DB를 다시 여는 중…");
+            progressForm.ShowCentered(this);
             await KeepLaterLiveRestore.ApplyAsync(package, AppDataPaths.DatabasePath, AppDataPaths.SettingsPath,
                 () => { if (!isClosing) ReinitializeStorageAfterDataRestore(DateTimeOffset.UtcNow); return Task.CompletedTask; }, CloseKeepLaterStorage);
+            progressForm.Hide();
             if (storage is not null && !isClosing) sampleTimer.Start();
             CenteredMessageDialog.Show(this,
                 (en ? "Keep-later restore completed. Safety backup:\r\n" : "이후 기록 유지 복원이 완료됐습니다. 안전 백업:\r\n") + package.SafetyPath,
@@ -103,6 +120,18 @@ public partial class Form1
             if (storage is not null && !isClosing) RefreshViews(DateTimeOffset.UtcNow);
         }
     }
+
+    private static string KeepLaterBuildStatus(KeepLaterBuildStage stage, bool en) => (stage, en) switch
+    {
+        (KeepLaterBuildStage.CheckSnapshots, true) => "Checking the backup and current data copies...",
+        (KeepLaterBuildStage.CheckSnapshots, false) => "백업과 현재 데이터 복사본을 검사하는 중…",
+        (KeepLaterBuildStage.AnalyzeRecords, true) => "Comparing record times and app links...",
+        (KeepLaterBuildStage.AnalyzeRecords, false) => "기록 시각과 앱 연결을 비교하는 중…",
+        (KeepLaterBuildStage.BuildResult, true) => "Building and validating the restore result...",
+        (KeepLaterBuildStage.BuildResult, false) => "복원 결과를 만들고 검증하는 중…",
+        (_, true) => "Creating and verifying the safety backup ZIP...",
+        _ => "안전 백업 ZIP을 만들고 검증하는 중…"
+    };
 
     private void CloseKeepLaterStorage()
     {

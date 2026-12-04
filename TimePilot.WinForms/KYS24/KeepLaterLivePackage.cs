@@ -4,6 +4,8 @@ using Microsoft.Data.Sqlite;
 
 namespace TimePilot.WinForms.KYS24;
 
+internal enum KeepLaterBuildStage { CheckSnapshots, AnalyzeRecords, BuildResult, CreateSafetyBackup }
+
 internal sealed record RestoreSessionReview(bool FromBackup, string Table, long Id,
     DateTimeOffset Start, DateTimeOffset? End, DateTimeOffset? Last,
     DateTimeOffset? RetainedStart, DateTimeOffset? RetainedEnd, bool Blocked);
@@ -21,10 +23,11 @@ internal sealed record KeepLaterLivePackage(string DirectoryPath, string ResultP
     internal IReadOnlyList<RestoreBackupAppOption> BackupAppOptions { get; init; } = [];
 
     public static KeepLaterLivePackage Create(KeepLaterPreparationCapture capture, string sourceHash, string parent,
-        IReadOnlyDictionary<long, long>? appTargets = null)
+        IReadOnlyDictionary<long, long>? appTargets = null, IProgress<KeepLaterBuildStage>? progress = null)
     {
         if (capture.ReferenceAt is not { } cutoff || cutoff > capture.ObservedAt)
             throw new InvalidDataException("A valid backup metadata cutoff is required.");
+        progress?.Report(KeepLaterBuildStage.CheckSnapshots);
         KeepLaterStagingBuilder.CheckReparsePoints(parent);
         var root = Path.Combine(parent, "keep-later-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
@@ -42,6 +45,7 @@ internal sealed record KeepLaterLivePackage(string DirectoryPath, string ResultP
         File.Copy(capture.CurrentSnapshot, current);
         KeepLaterStagingBuilder.ValidateSnapshot(backup);
         KeepLaterStagingBuilder.ValidateSnapshot(current);
+        progress?.Report(KeepLaterBuildStage.AnalyzeRecords);
         var sessions = new List<RestoreSessionReview>();
         var adjusted = Normalize(backup, cutoff, capture.ObservedAt, before: true, sessions, out var omitted)
             + Normalize(current, cutoff, capture.ObservedAt, before: false, sessions, out _);
@@ -84,7 +88,9 @@ internal sealed record KeepLaterLivePackage(string DirectoryPath, string ResultP
         var result = Path.Combine(root, "result.db");
         if (!plan.HasUnresolvedIssues)
         {
+            progress?.Report(KeepLaterBuildStage.BuildResult);
             KeepLaterStagingBuilder.Build(backup, current, result, plan);
+            progress?.Report(KeepLaterBuildStage.CreateSafetyBackup);
             new DataBackupService(original).CreateBackup(safety, DateTimeOffset.UtcNow);
         }
         return new(root, result, File.Exists(result) ? KeepLaterStagingBuilder.Hash(result) : "", sourceHash,
