@@ -224,13 +224,23 @@ public sealed class KeepLaterLiveRestoreTests
         Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(f.TargetDb)!, "keep-later-incoming-*"));
     }
 
-    [Fact]
-    public void UnobservedOpenBackupSessionCannotBeInferred()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task UnresolvedOpenSessionsAreReportedWithoutCreatingSafetyBackupOrResult(bool inBackup)
     {
         using var f = new CategoryImportFixture();
-        f.Execute(f.SourceDb, "INSERT INTO idle_sessions(started_at,threshold_ms) VALUES('2026-11-22T00:00:00Z',60000);");
+        f.Execute(inBackup ? f.SourceDb : f.TargetDb,
+            "INSERT INTO idle_sessions(started_at,threshold_ms) VALUES('2026-11-22T00:00:00Z',60000);");
         var original = f.Hash(f.TargetDb);
-        Assert.Throws<InvalidDataException>(() => Package(f));
+        var package = Package(f);
+        Assert.Contains("open-sessions", package.Preparation.Blockers);
+        Assert.Equal(inBackup ? 1 : 0, package.Preparation.BackupOpenSessions);
+        Assert.Equal(inBackup ? 0 : 1, package.Preparation.CurrentOpenSessions);
+        Assert.False(File.Exists(package.SafetyPath));
+        Assert.False(File.Exists(package.ResultPath));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => KeepLaterLiveRestore.ApplyAsync(package, f.TargetDb, f.Settings,
+            () => throw new Xunit.Sdk.XunitException("Blocked restore must not reopen storage."), () => { }));
         Assert.Equal(original, f.Hash(f.TargetDb));
     }
 }

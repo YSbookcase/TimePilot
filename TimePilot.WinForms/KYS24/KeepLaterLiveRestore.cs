@@ -29,6 +29,7 @@ internal static class KeepLaterLiveRestore
     public static async Task ApplyAsync(KeepLaterLivePackage package, string database, string settings,
         Func<Task> reopen, Action closePartialStorage)
     {
+        if (package.Preparation.HasUnresolvedIssues) throw new InvalidOperationException("Unresolved restore blockers.");
         KeepLaterSwapReceipt? receipt = null;
         var swapped = false;
         var directory = Path.GetDirectoryName(database)!;
@@ -38,7 +39,6 @@ internal static class KeepLaterLiveRestore
         {
             receipt = await Task.Run(() =>
             {
-                if (package.Preparation.HasUnresolvedIssues) throw new InvalidOperationException("Unresolved restore blockers.");
                 Require(package.SafetyPath, package.SafetyHash);
                 _ = new DataBackupService(package.DirectoryPath).InspectBackup(package.SafetyPath);
                 KeepLaterStagingBuilder.ValidateSnapshot(package.ResultPath);

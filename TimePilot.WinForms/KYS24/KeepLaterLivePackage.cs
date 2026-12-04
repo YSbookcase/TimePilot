@@ -24,7 +24,6 @@ internal sealed record KeepLaterLivePackage(string DirectoryPath, string ResultP
             if (settings.RootElement.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Invalid current settings.");
         KeepLaterStagingBuilder.ValidateSnapshot(Path.Combine(original, "timepilot.db"));
         var safety = Path.Combine(root, "before-restore.zip");
-        new DataBackupService(original).CreateBackup(safety, DateTimeOffset.UtcNow);
         var backup = Path.Combine(root, "backup.db");
         var current = Path.Combine(root, "current.db");
         File.Copy(capture.BackupSnapshot, backup);
@@ -46,9 +45,13 @@ internal sealed record KeepLaterLivePackage(string DirectoryPath, string ResultP
             Policy = BoundaryPolicy, Cutoff = cutoff, AdjustedSessions = adjusted, OmittedBackupRecords = omitted, plan.PlanSha256, plan.Blockers, plan.Warnings
         }));
         var result = Path.Combine(root, "result.db");
-        if (!plan.HasUnresolvedIssues) KeepLaterStagingBuilder.Build(backup, current, result, plan);
+        if (!plan.HasUnresolvedIssues)
+        {
+            KeepLaterStagingBuilder.Build(backup, current, result, plan);
+            new DataBackupService(original).CreateBackup(safety, DateTimeOffset.UtcNow);
+        }
         return new(root, result, File.Exists(result) ? KeepLaterStagingBuilder.Hash(result) : "", sourceHash,
-            KeepLaterStagingBuilder.Hash(capture.SettingsSnapshot), safety, KeepLaterStagingBuilder.Hash(safety), plan, adjusted, omitted);
+            KeepLaterStagingBuilder.Hash(capture.SettingsSnapshot), safety, File.Exists(safety) ? KeepLaterStagingBuilder.Hash(safety) : "", plan, adjusted, omitted);
     }
 
     // Normalize copies, never the live DB. No end time is invented for an unobserved open session.
@@ -87,7 +90,8 @@ internal sealed record KeepLaterLivePackage(string DirectoryPath, string ResultP
                 var end = row.End;
                 if (end is null)
                 {
-                    if (!before || row.Last is null) throw new InvalidDataException("An open session has no confirmed end observation. Restore cannot continue.");
+                    // Leave unresolved rows intact so preparation reports a blocker instead of throwing.
+                    if (!before || row.Last is null) continue;
                     end = row.Last;
                 }
                 var start = row.Start;

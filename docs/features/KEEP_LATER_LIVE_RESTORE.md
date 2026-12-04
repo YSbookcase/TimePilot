@@ -36,6 +36,9 @@ restore is not silently performed.
 - Open current sessions are not guessed: the live workflow closes them before
   capture. Historical open current records still block. Open backup idle sessions
   have no observation column and therefore block rather than invent an idle end.
+  The review reports the unresolved counts for backup and current data separately.
+  A blocked plan produces no result database or safety ZIP (the operation folder
+  and diagnostic copies can still remain).
 - Invalid/offset-free timestamps, unknown schemas, missing runtime parents and
   ambiguous identity/user assignments still block. Do not force-enable a blocked
   plan. Backup metadata wins for matched app/category identities as shown in

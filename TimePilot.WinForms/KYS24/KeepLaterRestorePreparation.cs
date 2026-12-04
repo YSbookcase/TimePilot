@@ -27,6 +27,8 @@ internal sealed class KeepLaterRestorePreparation
     public IReadOnlyList<string> Blockers { get; }
     public IReadOnlyList<string> Warnings { get; }
     public bool HasUnresolvedIssues => Blockers.Count > 0;
+    internal int BackupOpenSessions => preview.Tables.Sum(t => t.Backup.Open);
+    internal int CurrentOpenSessions => preview.Tables.Sum(t => t.Current.Open);
 
     private KeepLaterRestorePreparation(string backupHash, string currentHash, KeepLaterRestorePreview preview,
         RestoreSettingsChoice settings, List<RestoreRecordSelection> records, List<RestoreIdentityMapping> categories,
