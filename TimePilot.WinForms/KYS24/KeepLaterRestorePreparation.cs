@@ -131,8 +131,7 @@ internal sealed class KeepLaterRestorePreparation
                     continue;
                 }
                 var pathConflict = (retainedCurrentApps is null || retainedCurrentApps.Contains(app.Id))
-                    && !string.IsNullOrWhiteSpace(app.Path) && !string.IsNullOrWhiteSpace(match.Path)
-                    && !Same(app.Path.Replace('/', '\\'), match.Path.Replace('/', '\\'));
+                    && PathsConflict(match.Path, app.Path);
                 var backupCategory = match.CategoryId is { } backupId ? $"backup:{backupId}" : null;
                 var userConflict = Same(app.Source, AppCategorySource.User) && currentCategory != backupCategory;
                 if (pathConflict || userConflict)
@@ -153,6 +152,9 @@ internal sealed class KeepLaterRestorePreparation
     }
 
     private static bool Same(string? a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+    internal static bool PathsConflict(string? backup, string? current) =>
+        !string.IsNullOrWhiteSpace(backup) && !string.IsNullOrWhiteSpace(current)
+        && !Same(backup.Replace('/', '\\'), current.Replace('/', '\\'));
     private static string? Canonical(ImportCategory c) => AppCategoryDisplay.BuiltinCategories.FirstOrDefault(d => Same(d.CanonicalName, c.Name) || Same(d.KoreanName, c.Name))?.CanonicalName;
     private static bool NameCollision(ImportCategory a, ImportCategory b) => Same(a.Name, b.Name)
         || (a.Builtin && Canonical(a) is { } ac && AppCategoryDisplay.BuiltinCategories.Any(d => Same(d.CanonicalName, ac) && Same(d.KoreanName, b.Name)))

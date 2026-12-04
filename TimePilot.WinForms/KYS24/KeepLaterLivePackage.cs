@@ -4,10 +4,19 @@ using Microsoft.Data.Sqlite;
 
 namespace TimePilot.WinForms.KYS24;
 
+internal sealed record RestoreSessionReview(bool FromBackup, string Table, long Id,
+    DateTimeOffset Start, DateTimeOffset? End, DateTimeOffset? Last,
+    DateTimeOffset? RetainedStart, DateTimeOffset? RetainedEnd, bool Blocked);
+
+internal sealed record RestoreAppReview(string Name, string? BackupPath, string? CurrentPath,
+    RestoreMappingAction Action, bool HasRetainedActivity, bool PathDiffers);
+
 internal sealed record KeepLaterLivePackage(string DirectoryPath, string ResultPath, string ResultHash,
     string SourceHash, string SettingsHash, string SafetyPath, string SafetyHash, KeepLaterRestorePreparation Preparation, int AdjustedSessions, int OmittedBackupRecords)
 {
     public const string BoundaryPolicy = "keep-later-observed-clipping-v2";
+    internal IReadOnlyList<RestoreSessionReview> SessionReview { get; init; } = [];
+    internal IReadOnlyList<RestoreAppReview> AppReview { get; init; } = [];
 
     public static KeepLaterLivePackage Create(KeepLaterPreparationCapture capture, string sourceHash, string parent)
     {
@@ -30,16 +39,31 @@ internal sealed record KeepLaterLivePackage(string DirectoryPath, string ResultP
         File.Copy(capture.CurrentSnapshot, current);
         KeepLaterStagingBuilder.ValidateSnapshot(backup);
         KeepLaterStagingBuilder.ValidateSnapshot(current);
-        var adjusted = Normalize(backup, cutoff, capture.ObservedAt, before: true, out var omitted)
-            + Normalize(current, cutoff, capture.ObservedAt, before: false, out _);
+        var sessions = new List<RestoreSessionReview>();
+        var adjusted = Normalize(backup, cutoff, capture.ObservedAt, before: true, sessions, out var omitted)
+            + Normalize(current, cutoff, capture.ObservedAt, before: false, sessions, out _);
         KeepLaterRestorePreparation plan;
+        RestoreAppReview[] appReview;
         using (var b = Open(backup))
         using (var c = Open(current))
         {
             var preview = KeepLaterRestorePreviewReader.Read(b, c, cutoff, capture.ObservedAt);
-            plan = KeepLaterRestorePreparation.Build(preview, CategoryImportService.ReadState(b), CategoryImportService.ReadState(c),
+            var backupState = CategoryImportService.ReadState(b);
+            var currentState = CategoryImportService.ReadState(c);
+            var retainedApps = KeepLaterStagingBuilder.ReadRetainedCurrentApps(c, cutoff);
+            plan = KeepLaterRestorePreparation.Build(preview, backupState, currentState,
                 HashShared(backup), HashShared(current), RestoreSettingsChoice.KeepCurrent,
-                retainedCurrentApps: KeepLaterStagingBuilder.ReadRetainedCurrentApps(c, cutoff));
+                retainedCurrentApps: retainedApps);
+            var backupByName = backupState.Apps.ToDictionary(a => a.Process, StringComparer.OrdinalIgnoreCase);
+            var currentById = currentState.Apps.ToDictionary(a => a.Id);
+            appReview = plan.Apps.Select(mapping =>
+            {
+                var currentApp = currentById[mapping.CurrentId];
+                var backupApp = backupByName.GetValueOrDefault(currentApp.Process);
+                var pathDiffers = KeepLaterRestorePreparation.PathsConflict(backupApp?.Path, currentApp.Path);
+                return new RestoreAppReview(currentApp.Process, backupApp?.Path, currentApp.Path, mapping.Action,
+                    retainedApps.Contains(currentApp.Id), pathDiffers);
+            }).ToArray();
         }
         File.WriteAllText(Path.Combine(root, "policy.json"), JsonSerializer.Serialize(new
         {
@@ -52,11 +76,13 @@ internal sealed record KeepLaterLivePackage(string DirectoryPath, string ResultP
             new DataBackupService(original).CreateBackup(safety, DateTimeOffset.UtcNow);
         }
         return new(root, result, File.Exists(result) ? KeepLaterStagingBuilder.Hash(result) : "", sourceHash,
-            KeepLaterStagingBuilder.Hash(capture.SettingsSnapshot), safety, File.Exists(safety) ? KeepLaterStagingBuilder.Hash(safety) : "", plan, adjusted, omitted);
+            KeepLaterStagingBuilder.Hash(capture.SettingsSnapshot), safety, File.Exists(safety) ? KeepLaterStagingBuilder.Hash(safety) : "", plan, adjusted, omitted)
+        { SessionReview = sessions.AsReadOnly(), AppReview = Array.AsReadOnly(appReview) };
     }
 
     // Normalize copies, never the live DB. No end time is invented for an unobserved open session.
-    private static int Normalize(string path, DateTimeOffset cutoff, DateTimeOffset observedAt, bool before, out int omitted)
+    private static int Normalize(string path, DateTimeOffset cutoff, DateTimeOffset observedAt, bool before,
+        List<RestoreSessionReview> review, out int omitted)
     {
         using var connection = Open(path);
         using var tx = connection.BeginTransaction();
@@ -92,13 +118,20 @@ internal sealed record KeepLaterLivePackage(string DirectoryPath, string ResultP
                 if (end is null)
                 {
                     // Leave unresolved rows intact so preparation reports a blocker instead of throwing.
-                    if (row.Last is null) continue;
+                    if (row.Last is null)
+                    {
+                        review.Add(new(before, table, row.Id, row.Start, null, null, null, null, true));
+                        continue;
+                    }
                     end = row.Last;
                 }
                 var start = row.Start;
                 if (before && end > cutoff) end = cutoff;
                 if (!before && start < cutoff && end > cutoff) start = cutoff;
                 if (start == row.Start && end == row.End) continue;
+                var retained = before || start >= cutoff;
+                review.Add(new(before, table, row.Id, row.Start, row.End, row.Last,
+                    retained ? start : null, retained ? end : null, false));
                 var duration = Math.Max(0, (long)(end!.Value - start).TotalMilliseconds);
                 if (row.Duration is { } existing) duration = Math.Min(existing, duration);
                 using var update = connection.CreateCommand();

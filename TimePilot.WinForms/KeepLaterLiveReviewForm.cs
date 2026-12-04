@@ -25,9 +25,18 @@ internal sealed class KeepLaterLiveReviewForm : Form
                 : "이 복원은 적용할 수 없습니다. DB를 교체하거나 안전 백업 ZIP을 만들지 않았습니다. 창을 닫으면 기록을 재개합니다.") : en
             ? "Recording is paused until you apply or cancel. This replaces the database, not just a preview. Current settings are kept. A verified safety backup has been created."
             : "적용하거나 취소할 때까지 기록이 중지됩니다. 미리보기가 아니라 실제 DB를 교체합니다. 현재 설정은 유지하며 검증된 안전 백업을 생성했습니다." }, 0, 0);
+        var summary = new List<string>
+        {
+            en ? $"Backup cutoff: {Format(plan.ReferenceAt)}" : $"백업 기준 시각: {Format(plan.ReferenceAt)}",
+            en ? $"Records retained: {plan.Records.Sum(r => (long)r.BackupBefore):N0} from backup / {plan.Records.Sum(r => (long)r.CurrentAtOrAfter):N0} from current data"
+                : $"남길 기록: 백업 {plan.Records.Sum(r => (long)r.BackupBefore):N0}개 / 현재 {plan.Records.Sum(r => (long)r.CurrentAtOrAfter):N0}개",
+            en ? $"Blocking reasons: {plan.Blockers.Count} | Warnings: {plan.Warnings.Count}" : $"적용 차단 사유 {plan.Blockers.Count}개 | 주의 사항 {plan.Warnings.Count}개",
+            ""
+        };
+        summary.AddRange(plan.Blockers.Select(code => "- " + BlockerLabel(code, en)));
+        if (!blocked) summary.Add((en ? "Safety backup: " : "안전 백업: ") + package.SafetyPath);
         var lines = new List<string>
         {
-            en ? $"Cutoff: {plan.ReferenceAt:O}" : $"백업 기준 시각: {plan.ReferenceAt:O}",
             en ? $"Boundary-adjusted/observed-end sessions: {package.AdjustedSessions}" : $"경계 조정·관측 종료 처리 세션: {package.AdjustedSessions}개",
             en ? $"Backup records at/after cutoff omitted: {package.OmittedBackupRecords}" : $"기준 시각 이후 백업 기록 제외: {package.OmittedBackupRecords}개",
             en ? "Crossing sessions retain only the selected side. Unclosed sessions with a confirmed observation count only through that observation. Missing end evidence blocks restore."
@@ -45,8 +54,13 @@ internal sealed class KeepLaterLiveReviewForm : Form
         lines.AddRange(plan.Warnings.Select(s => "- " + s));
         lines.AddRange(plan.Records.Select(r => $"{r.Table}: {(en ? "backup before / current later" : "백업 이전 / 현재 이후")} = {r.BackupBefore} / {r.CurrentAtOrAfter}"));
         if (!blocked) lines.Add("\r\n" + (en ? "Safety backup: " : "안전 백업: ") + package.SafetyPath);
-        var details = new TextBox { Name = "liveRestoreDetails", Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = true, Text = string.Join("\r\n", lines) };
-        layout.Controls.Add(details, 0, 1);
+        var tabs = new TabControl { Name = "liveRestoreReviewTabs", Dock = DockStyle.Fill };
+        tabs.TabPages.Add(TextPage(en ? "Summary" : "요약", "liveRestoreSummary", summary));
+        tabs.TabPages.Add(SessionPage(package, en, unresolved: false));
+        tabs.TabPages.Add(AppPage(package, en));
+        tabs.TabPages.Add(SessionPage(package, en, unresolved: true));
+        tabs.TabPages.Add(TextPage(en ? "Diagnostics" : "진단 상세", "liveRestoreDetails", lines));
+        layout.Controls.Add(tabs, 0, 1);
         var consent = new CheckBox { Name = "confirmKeepLaterPolicy", Dock = DockStyle.Fill, Enabled = !blocked, Text = en
             ? "I understand the boundary/metadata policy and approve replacing this paused database."
             : "경계·앱 분류 정보 처리 규칙을 확인했으며 현재 중지된 DB 교체에 동의합니다." };
@@ -62,5 +76,95 @@ internal sealed class KeepLaterLiveReviewForm : Form
         AcceptButton = cancel;
         CancelButton = cancel;
         Shown += (_, _) => cancel.Focus();
+    }
+
+    private static string Format(DateTimeOffset? time) => time?.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss zzz") ?? "-";
+
+    private static string BlockerLabel(string code, bool en) => (en, code) switch
+    {
+        (false, "app-path-conflict") => "앱 연결: 실행 경로가 다른 항목을 확인하세요.",
+        (true, "app-path-conflict") => "App mapping: review apps with different executable paths.",
+        (false, "user-category-conflict" or "category-identity-conflict" or "app-category-unmapped") => "앱·분류 연결을 확정할 수 없습니다.",
+        (true, "user-category-conflict" or "category-identity-conflict" or "app-category-unmapped") => "An app or category mapping is unresolved.",
+        (false, "open-sessions") => "종료 시각 미확정 탭에서 확인이 필요한 기록을 보세요.",
+        (true, "open-sessions") => "Review records in the Unknown end time tab.",
+        _ => en ? "See Diagnostics for the remaining validation details." : "나머지 검증 내용은 진단 상세에서 확인하세요."
+    };
+
+    private static TabPage TextPage(string title, string name, IEnumerable<string> lines)
+    {
+        var page = new TabPage(title);
+        page.Controls.Add(new TextBox { Name = name, Dock = DockStyle.Fill, Multiline = true, ReadOnly = true,
+            ScrollBars = ScrollBars.Vertical, Text = string.Join("\r\n", lines) });
+        return page;
+    }
+
+    private static TabPage AppPage(KeepLaterLivePackage package, bool en)
+    {
+        string[] filters = en ? ["All", "Blocking", "Matched", "Added"] : ["전체", "적용 차단", "연결됨", "새로 추가"];
+        string[] headings = en ? ["App", "Backup path", "Current path", "Status", "Current records retained"]
+            : ["앱", "백업 경로", "현재 경로", "판정", "현재 기록 유지"];
+        return GridPage(en ? "App mapping" : "앱 연결", "restoreAppGrid", headings, filters, selected => package.AppReview
+            .Where(a => selected switch { 1 => a.Action == RestoreMappingAction.Conflict, 2 => a.Action == RestoreMappingAction.Match,
+                3 => a.Action == RestoreMappingAction.Add, _ => true })
+            .Select(a => new[] { a.Name, a.BackupPath ?? "-", a.CurrentPath ?? "-",
+                (en, a.Action) switch
+                {
+                    (false, RestoreMappingAction.Conflict) when a.PathDiffers && a.HasRetainedActivity => "실행 경로 충돌",
+                    (true, RestoreMappingAction.Conflict) when a.PathDiffers && a.HasRetainedActivity => "Executable path conflict",
+                    (false, RestoreMappingAction.Conflict) => "분류 연결 충돌",
+                    (true, RestoreMappingAction.Conflict) => "Category mapping conflict",
+                    (false, RestoreMappingAction.Add) => "새로 추가",
+                    (true, RestoreMappingAction.Add) => "Added",
+                    _ => en ? "Matched" : "연결됨"
+                }, a.HasRetainedActivity ? (en ? "Yes" : "예") : (en ? "No" : "아니요") }),
+            package.AppReview.Any(a => a.Action == RestoreMappingAction.Conflict) ? 1 : 0);
+    }
+
+    private static TabPage SessionPage(KeepLaterLivePackage package, bool en, bool unresolved)
+    {
+        string[] headings = en ? ["Source", "Record type", "Original interval", "Last observation", "Retained interval"]
+            : ["출처", "기록 종류", "원래 구간", "마지막 관측", "남길 구간"];
+        string[] filters = en ? ["All", "Backup", "Current"] : ["전체", "백업", "현재"];
+        return GridPage(unresolved ? (en ? "Unknown end time" : "종료 시각 미확정") : (en ? "Adjusted intervals" : "조정된 시간 구간"),
+            unresolved ? "restoreOpenGrid" : "restoreIntervalGrid", headings, filters, selected => package.SessionReview
+                .Where(s => s.Blocked == unresolved && (selected == 0 || s.FromBackup == (selected == 1)))
+                .OrderBy(s => s.Start).ThenBy(s => s.Id)
+                .Select(s => new[] { s.FromBackup ? (en ? "Backup" : "백업") : (en ? "Current" : "현재"),
+                    (en, s.Table) switch { (false, "foreground_sessions") => "전경 앱", (false, "idle_sessions") => "유휴",
+                        (false, "process_runtime_sessions") => "프로세스", (false, _) => "앱 실행", (true, "foreground_sessions") => "Foreground app",
+                        (true, "idle_sessions") => "Idle", (true, "process_runtime_sessions") => "Process", _ => "App runtime" },
+                    $"{Format(s.Start)} ~ {Format(s.End)}", Format(s.Last),
+                    s.RetainedStart.HasValue ? $"{Format(s.RetainedStart)} ~ {Format(s.RetainedEnd)}"
+                        : unresolved ? (en ? "Blocking" : "적용 차단") : (en ? "Not retained" : "제외") }));
+    }
+
+    private static TabPage GridPage(string title, string name, string[] headings, string[] filters,
+        Func<int, IEnumerable<string[]>> selectRows, int initial = 0)
+    {
+        var page = new TabPage(title);
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(6), ColumnCount = 1, RowCount = 2 };
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        var filter = new ComboBox { Name = name + "Filter", DropDownStyle = ComboBoxStyle.DropDownList, Width = 160 };
+        filter.Items.AddRange(filters);
+        var grid = new DataGridView { Name = name, Dock = DockStyle.Fill, ReadOnly = true, VirtualMode = true,
+            AllowUserToAddRows = false, AllowUserToDeleteRows = false, RowHeadersVisible = false,
+            AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, SelectionMode = DataGridViewSelectionMode.FullRowSelect };
+        foreach (var heading in headings) grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = heading, SortMode = DataGridViewColumnSortMode.NotSortable });
+        string[][] rows = [];
+        grid.CellValueNeeded += (_, e) => e.Value = rows[e.RowIndex][e.ColumnIndex];
+        grid.CellToolTipTextNeeded += (_, e) => { if (e.RowIndex >= 0 && e.ColumnIndex >= 0) e.ToolTipText = rows[e.RowIndex][e.ColumnIndex]; };
+        filter.SelectedIndexChanged += (_, _) =>
+        {
+            grid.RowCount = 0;
+            rows = selectRows(filter.SelectedIndex).ToArray();
+            grid.RowCount = rows.Length;
+        };
+        layout.Controls.Add(filter, 0, 0);
+        layout.Controls.Add(grid, 0, 1);
+        page.Controls.Add(layout);
+        filter.SelectedIndex = initial;
+        return page;
     }
 }

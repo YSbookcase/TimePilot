@@ -17,6 +17,12 @@ before displaying the reopened database.
 
 The final window shows cutoff, adjusted session count, backup records excluded
 at/after cutoff, retained counts, conflicts/warnings and safety ZIP location.
+The summary is separate from three read-only views: adjusted intervals (original,
+last observation, retained), app mapping (both paths and filtering by mapping
+status), and unresolved end times (filter by backup or current). The interval view
+lists adjustments, not every session or every overlap between databases. Detailed
+diagnostic codes stay in Diagnostics. These views do not resolve app mappings;
+changing a mapping and the unified approval flow remain follow-up work.
 Applying requires both a checkbox acknowledging the policy and clicking Apply.
 Current settings are always kept in this first supported mode. Backup-settings
 restore is not silently performed.

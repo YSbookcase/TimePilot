@@ -18,6 +18,7 @@ public sealed class KeepLaterLiveUiTests
             try
             {
                 using var f = new CategoryImportFixture();
+                KeepLaterStagingBuilderTests.Populate(f);
                 var package = KeepLaterLiveRestoreTests.Package(f);
                 var sourceHash = f.Hash(f.TargetDb);
                 var plan = new DataBackupRestorePlan(true, true, 0, null, DataBackupRecordCounts.Empty, null);
@@ -38,6 +39,15 @@ public sealed class KeepLaterLiveUiTests
                     var apply = Find<Button>(review, "applyKeepLaterRestore");
                     Assert.False(apply.Enabled);
                     Assert.True(Find<TextBox>(review, "liveRestoreDetails").ReadOnly);
+                    var appGrid = Find<DataGridView>(review, "restoreAppGrid");
+                    var filter = Find<ComboBox>(review, "restoreAppGridFilter");
+                    Assert.True(appGrid.ReadOnly);
+                    Assert.Equal(1, appGrid.RowCount);
+                    filter.SelectedIndex = 1;
+                    Assert.Equal(0, appGrid.RowCount);
+                    filter.SelectedIndex = 3;
+                    Assert.Equal(1, appGrid.RowCount);
+                    Assert.Equal("current-app", appGrid.Rows[0].Cells[0].Value);
                     Find<CheckBox>(review, "confirmKeepLaterPolicy").Checked = true;
                     Assert.True(apply.Enabled);
                     Assert.NotSame(apply, review.AcceptButton);
