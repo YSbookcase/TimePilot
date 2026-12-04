@@ -50,7 +50,8 @@ internal static class KeepLaterStagingBuilder
         var preview = KeepLaterRestorePreviewReader.Read(backup, current, reference, approved.ObservedAt);
         var recomputed = KeepLaterRestorePreparation.Build(preview, CategoryImportService.ReadState(backup),
             CategoryImportService.ReadState(current), Hash(backupPath), Hash(currentPath), RestoreSettingsChoice.KeepCurrent,
-            retainedCurrentApps: approved.ScopedPathConflicts ? ReadRetainedCurrentApps(current, reference) : null);
+            retainedCurrentApps: approved.ScopedPathConflicts ? ReadRetainedCurrentApps(current, reference) : null,
+            appTargets: approved.AppTargets);
         if (recomputed.HasUnresolvedIssues || approved.PlanSha256 != recomputed.PlanSha256)
             throw new InvalidOperationException("Preparation is stale or does not match the frozen snapshots.");
 

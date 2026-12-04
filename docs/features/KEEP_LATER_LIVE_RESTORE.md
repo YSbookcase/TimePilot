@@ -21,8 +21,13 @@ The summary is separate from three read-only views: adjusted intervals (original
 last observation, retained), app mapping (both paths and filtering by mapping
 status), and unresolved end times (filter by backup or current). The interval view
 lists adjustments, not every session or every overlap between databases. Detailed
-diagnostic codes stay in Diagnostics. These views do not resolve app mappings;
-changing a mapping and the unified approval flow remain follow-up work.
+diagnostic codes stay in Diagnostics. In App mapping, select a path-conflict row
+and choose a backup app. The same-name candidate and other unclaimed backup apps
+are available; the picker shows the target path and category. No choice is made
+by default. A choice recalculates from the same frozen inputs, and requires fresh
+approval. It does not alone change live data. Reserved or duplicate targets and
+conflicting user-assigned categories remain protected. Separating same-name app
+identities, the unified approval flow, and workspace retention remain follow-up.
 Applying requires both a checkbox acknowledging the policy and clicking Apply.
 Current settings are always kept in this first supported mode. Backup-settings
 restore is not silently performed.

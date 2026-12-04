@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Collections.ObjectModel;
 
 namespace TimePilot.WinForms.KYS24;
 
@@ -28,16 +29,19 @@ internal sealed class KeepLaterRestorePreparation
     public IReadOnlyList<string> Warnings { get; }
     public bool HasUnresolvedIssues => Blockers.Count > 0;
     internal bool ScopedPathConflicts { get; }
+    internal IReadOnlyDictionary<long, long> AppTargets { get; }
     internal int BackupOpenSessions => preview.Tables.Sum(t => t.Backup.Open);
     internal int CurrentOpenSessions => preview.Tables.Sum(t => t.Current.Open);
 
     private KeepLaterRestorePreparation(string backupHash, string currentHash, KeepLaterRestorePreview preview,
         RestoreSettingsChoice settings, List<RestoreRecordSelection> records, List<RestoreIdentityMapping> categories,
-        List<RestoreIdentityMapping> apps, HashSet<string> blockers, HashSet<string> warnings, bool backupHasSettings, bool scopedPathConflicts)
+        List<RestoreIdentityMapping> apps, HashSet<string> blockers, HashSet<string> warnings, bool backupHasSettings,
+        bool scopedPathConflicts, IReadOnlyDictionary<long, long>? appTargets)
     {
         this.preview = preview with { Tables = Array.AsReadOnly(preview.Tables.ToArray()) };
         this.backupHasSettings = backupHasSettings;
         ScopedPathConflicts = scopedPathConflicts;
+        AppTargets = new ReadOnlyDictionary<long, long>(new SortedDictionary<long, long>(appTargets?.ToDictionary() ?? new()));
         BackupSha256 = backupHash;
         CurrentSha256 = currentHash;
         SettingsChoice = settings;
@@ -49,7 +53,7 @@ internal sealed class KeepLaterRestorePreparation
         PlanSha256 = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
         {
             PolicyVersion, BackupSha256, CurrentSha256, preview.ReferenceAt, preview.ReferenceSource,
-            preview.ObservedAt, SettingsChoice, Records, Categories, Apps, Blockers, Warnings, ScopedPathConflicts
+            preview.ObservedAt, SettingsChoice, Records, Categories, Apps, Blockers, Warnings, ScopedPathConflicts, AppTargets
         })));
     }
 
@@ -64,7 +68,7 @@ internal sealed class KeepLaterRestorePreparation
             && !b.StartsWith("backup-settings-", StringComparison.Ordinal)).ToHashSet(StringComparer.Ordinal);
         AddSettingsBlockers(blockers, settings, backupHasSettings);
         return new(BackupSha256, CurrentSha256, preview, settings, Records.ToList(), Categories.ToList(), Apps.ToList(),
-            blockers, Warnings.ToHashSet(StringComparer.Ordinal), backupHasSettings, ScopedPathConflicts);
+            blockers, Warnings.ToHashSet(StringComparer.Ordinal), backupHasSettings, ScopedPathConflicts, AppTargets);
     }
 
     private static void AddSettingsBlockers(HashSet<string> blockers, RestoreSettingsChoice settings, bool backupHasSettings)
@@ -77,7 +81,7 @@ internal sealed class KeepLaterRestorePreparation
     internal static KeepLaterRestorePreparation Build(KeepLaterRestorePreview preview,
         CategoryImportState? backup, CategoryImportState? current, string backupHash, string currentHash,
         RestoreSettingsChoice settings = RestoreSettingsChoice.Unspecified, bool backupHasSettings = false,
-        IReadOnlySet<long>? retainedCurrentApps = null)
+        IReadOnlySet<long>? retainedCurrentApps = null, IReadOnlyDictionary<long, long>? appTargets = null)
     {
         var blockers = new HashSet<string>(StringComparer.Ordinal);
         var warnings = new HashSet<string>(StringComparer.Ordinal);
@@ -103,6 +107,11 @@ internal sealed class KeepLaterRestorePreparation
         {
             CategoryImportService.ValidateState(backup);
             CategoryImportService.ValidateState(current);
+            var backupById = backup.Apps.ToDictionary(a => a.Id);
+            var currentByName = current.Apps.ToDictionary(a => a.Process, StringComparer.OrdinalIgnoreCase);
+            var usedSelections = new HashSet<long>();
+            if (appTargets is { Count: > 0 } && appTargets.Values.Distinct().Count() != appTargets.Count)
+                throw new InvalidDataException("A backup app cannot be selected for multiple current apps.");
             foreach (var category in current.Categories)
             {
                 var matches = backup.Categories.Where(c => c.Builtin == category.Builtin && (c.Builtin
@@ -122,6 +131,16 @@ internal sealed class KeepLaterRestorePreparation
             foreach (var app in current.Apps)
             {
                 var match = backup.Apps.SingleOrDefault(a => Same(a.Process, app.Process));
+                var explicitTarget = appTargets is not null && appTargets.ContainsKey(app.Id);
+                if (explicitTarget)
+                {
+                    if (retainedCurrentApps?.Contains(app.Id) != true || match is null || !PathsConflict(match.Path, app.Path)
+                        || !backupById.TryGetValue(appTargets![app.Id], out var target)
+                        || (currentByName.TryGetValue(target.Process, out var other) && other.Id != app.Id))
+                        throw new InvalidDataException("The selected app mapping is not valid for this restore.");
+                    match = target;
+                    usedSelections.Add(app.Id);
+                }
                 var currentCategory = app.CategoryId is { } id ? categories.Single(c => c.CurrentId == id).TargetKey : null;
                 if (match is null)
                 {
@@ -130,7 +149,7 @@ internal sealed class KeepLaterRestorePreparation
                     if (action == RestoreMappingAction.Conflict) blockers.Add("app-category-unmapped");
                     continue;
                 }
-                var pathConflict = (retainedCurrentApps is null || retainedCurrentApps.Contains(app.Id))
+                var pathConflict = !explicitTarget && (retainedCurrentApps is null || retainedCurrentApps.Contains(app.Id))
                     && PathsConflict(match.Path, app.Path);
                 var backupCategory = match.CategoryId is { } backupId ? $"backup:{backupId}" : null;
                 var userConflict = Same(app.Source, AppCategorySource.User) && currentCategory != backupCategory;
@@ -147,8 +166,10 @@ internal sealed class KeepLaterRestorePreparation
                     if (string.IsNullOrWhiteSpace(app.Path) || string.IsNullOrWhiteSpace(match.Path)) warnings.Add("app-path-unknown");
                 }
             }
+            if (appTargets is not null && appTargets.Count != usedSelections.Count)
+                throw new InvalidDataException("The selected current app is not part of this restore.");
         }
-        return new(backupHash, currentHash, preview, settings, records, categories, apps, blockers, warnings, backupHasSettings, retainedCurrentApps is not null);
+        return new(backupHash, currentHash, preview, settings, records, categories, apps, blockers, warnings, backupHasSettings, retainedCurrentApps is not null, appTargets);
     }
 
     private static bool Same(string? a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);

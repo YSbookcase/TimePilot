@@ -21,6 +21,15 @@ public sealed class KeepLaterLiveUiTests
                 KeepLaterStagingBuilderTests.Populate(f);
                 var package = KeepLaterLiveRestoreTests.Package(f);
                 var sourceHash = f.Hash(f.TargetDb);
+                var backupOption = Assert.Single(package.BackupAppOptions);
+                using (var targetForm = new RestoreAppTargetForm(Assert.Single(package.AppReview), [backupOption], language == (int)UiLanguage.English))
+                {
+                    targetForm.Show();
+                    Assert.Null(targetForm.SelectedTarget);
+                    Find<ComboBox>(targetForm, "backupAppTargets").SelectedIndex = 0;
+                    Assert.Equal(backupOption, targetForm.SelectedTarget);
+                    Assert.Equal(DialogResult.Cancel, Assert.IsType<Button>(targetForm.AcceptButton).DialogResult);
+                }
                 var plan = new DataBackupRestorePlan(true, true, 0, null, DataBackupRecordCounts.Empty, null);
                 using (var choice = new RestoreModeChoiceForm((UiLanguage)language, plan, allowKeepLater: true))
                 {
@@ -48,6 +57,7 @@ public sealed class KeepLaterLiveUiTests
                     filter.SelectedIndex = 3;
                     Assert.Equal(1, appGrid.RowCount);
                     Assert.Equal("current-app", appGrid.Rows[0].Cells[0].Value);
+                    Assert.False(Find<Button>(review, "resolveRestoreApp").Enabled);
                     Find<CheckBox>(review, "confirmKeepLaterPolicy").Checked = true;
                     Assert.True(apply.Enabled);
                     Assert.NotSame(apply, review.AcceptButton);

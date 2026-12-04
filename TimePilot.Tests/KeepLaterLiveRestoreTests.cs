@@ -11,6 +11,46 @@ public sealed class KeepLaterLiveRestoreTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public void ExplicitAppChoiceRemapsRetainedRecordsToSelectedBackupApp(bool alternate)
+    {
+        using var f = new CategoryImportFixture();
+        var same = f.AddApp(f.Source, "editor", @"C:\old\editor.exe");
+        var other = f.AddApp(f.Source, "backup-only", @"C:\alternate.exe");
+        var current = f.AddApp(f.Target, "editor", @"D:\new\editor.exe");
+        f.Execute(f.TargetDb, "UPDATE foreground_sessions SET started_at='2026-11-22T02:00:00Z', ended_at='2026-11-22T02:10:00Z', last_observed_at='2026-11-22T02:10:00Z', duration_ms=600000;");
+        var blocked = Package(f);
+        Assert.Contains("app-path-conflict", blocked.Preparation.Blockers);
+        var picked = alternate ? other : same;
+        var decisions = new Dictionary<long, long> { [current] = picked };
+        var resolved = Package(f, decisions);
+        decisions.Clear();
+        Assert.Empty(resolved.Preparation.Blockers);
+        Assert.NotEqual(blocked.Preparation.PlanSha256, resolved.Preparation.PlanSha256);
+        Assert.Equal(picked, resolved.Preparation.AppTargets[current]);
+        Assert.Equal(picked, Assert.Single(resolved.AppReview).ExplicitTarget!.Id);
+        Assert.Equal(picked, Scalar(resolved.ResultPath, "SELECT app_id FROM foreground_sessions WHERE started_at='2026-11-22T02:00:00Z';"));
+    }
+
+    [Fact]
+    public void AppChoiceCannotClaimAnotherAppsTargetOrOverrideUserCategory()
+    {
+        using var f = new CategoryImportFixture();
+        var same = f.AddApp(f.Source, "editor", @"C:\old\editor.exe");
+        var taken = f.AddApp(f.Source, "other", @"C:\other.exe");
+        f.AddApp(f.Target, "other", @"C:\other.exe");
+        var current = f.AddApp(f.Target, "editor", @"D:\new\editor.exe");
+        f.Execute(f.TargetDb, "UPDATE foreground_sessions SET started_at='2026-11-22T02:00:00Z', ended_at='2026-11-22T02:10:00Z', last_observed_at='2026-11-22T02:10:00Z', duration_ms=600000;");
+        Assert.Throws<InvalidDataException>(() => Package(f, new Dictionary<long, long> { [current] = taken }));
+        f.Execute(f.TargetDb, $"UPDATE apps SET primary_category_id=(SELECT MIN(id) FROM app_categories), primary_category_source='user' WHERE id={current};");
+        var blocked = Package(f, new Dictionary<long, long> { [current] = same });
+        Assert.Contains("user-category-conflict", blocked.Preparation.Blockers);
+        Assert.DoesNotContain("app-path-conflict", blocked.Preparation.Blockers);
+        Assert.False(File.Exists(blocked.ResultPath));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public void PathDifferenceBlocksOnlyWhenCurrentAppRecordsWillBeRetained(bool later)
     {
         using var f = new CategoryImportFixture();
@@ -78,7 +118,7 @@ public sealed class KeepLaterLiveRestoreTests
         Assert.Equal(before, f.Hash(f.TargetDb));
     }
 
-    internal static KeepLaterLivePackage Package(CategoryImportFixture f)
+    internal static KeepLaterLivePackage Package(CategoryImportFixture f, IReadOnlyDictionary<long, long>? appTargets = null)
     {
         f.BuildZip();
         using (var zip = ZipFile.Open(f.Zip, ZipArchiveMode.Update))
@@ -86,7 +126,7 @@ public sealed class KeepLaterLiveRestoreTests
             writer.Write(JsonSerializer.Serialize(new DataBackupMetadata(1, f.Now.AddHours(1), f.Now.AddHours(1), "synthetic")));
         var hash = KeepLaterLiveRestore.Seal(f.TargetDb);
         using var capture = KeepLaterPreparationCapture.Capture(f.Zip, f.TargetDb, f.Settings, f.Now.AddDays(1));
-        return KeepLaterLivePackage.Create(capture, hash, Path.Combine(f.Root, "safety"));
+        return KeepLaterLivePackage.Create(capture, hash, Path.Combine(f.Root, "safety"), appTargets);
     }
 
     private static object? Scalar(string path, string sql)

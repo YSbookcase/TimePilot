@@ -48,12 +48,23 @@ public partial class Form1
             CloseKeepLaterStorage();
             var originalHash = await Task.Run(() => KeepLaterLiveRestore.Seal(AppDataPaths.DatabasePath));
             capture = await Task.Run(() => KeepLaterPreparationCapture.Capture(zip, AppDataPaths.DatabasePath, AppDataPaths.SettingsPath, DateTimeOffset.UtcNow));
-            var package = await Task.Run(() => KeepLaterLivePackage.Create(capture, originalHash, parent));
-            // Show a normal cursor for the explicit decision while data operations remain locked.
-            isExportRunning = false;
-            UpdateWaitCursor();
-            using var review = new KeepLaterLiveReviewForm(package, settings.UiLanguage);
-            if (review.ShowDialog(this) != DialogResult.OK) return;
+            var appTargets = new Dictionary<long, long>();
+            KeepLaterLivePackage package;
+            while (true)
+            {
+                var decisions = new Dictionary<long, long>(appTargets);
+                package = await Task.Run(() => KeepLaterLivePackage.Create(capture, originalHash, parent, decisions));
+                if (isClosing) return;
+                // Restore decisions remain editable, but actual apply always requires a fresh confirmation.
+                isExportRunning = false;
+                UpdateWaitCursor();
+                using var review = new KeepLaterLiveReviewForm(package, settings.UiLanguage);
+                var action = review.ShowDialog(this);
+                if (action == DialogResult.OK) break;
+                if (action != DialogResult.Retry || review.AppSelection is not { } selected) return;
+                appTargets[selected.CurrentId] = selected.BackupId;
+                SetExportRunning(true, en ? "Recalculating restore with the selected app..." : "선택한 앱 연결로 복원 결과를 다시 계산 중...");
+            }
             if (isClosing) return;
             SetExportRunning(true, en ? "Applying and reopening restored data..." : "복원 적용 및 데이터 재시작 중...");
             await KeepLaterLiveRestore.ApplyAsync(package, AppDataPaths.DatabasePath, AppDataPaths.SettingsPath,
@@ -61,7 +72,7 @@ public partial class Form1
             if (storage is not null && !isClosing) sampleTimer.Start();
             CenteredMessageDialog.Show(this,
                 (en ? "Keep-later restore completed. Safety backup:\r\n" : "이후 기록 유지 복원이 완료됐습니다. 안전 백업:\r\n") + package.SafetyPath,
-                review.Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                en ? "Keep-later restore" : "이후 기록 유지 복원", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (Exception ex)
         {

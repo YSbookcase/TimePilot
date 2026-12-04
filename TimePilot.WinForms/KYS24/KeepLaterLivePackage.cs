@@ -8,8 +8,9 @@ internal sealed record RestoreSessionReview(bool FromBackup, string Table, long 
     DateTimeOffset Start, DateTimeOffset? End, DateTimeOffset? Last,
     DateTimeOffset? RetainedStart, DateTimeOffset? RetainedEnd, bool Blocked);
 
-internal sealed record RestoreAppReview(string Name, string? BackupPath, string? CurrentPath,
-    RestoreMappingAction Action, bool HasRetainedActivity, bool PathDiffers);
+internal sealed record RestoreBackupAppOption(long Id, string Name, string? Path, string? Category, long? ReservedFor);
+internal sealed record RestoreAppReview(long Id, string Name, string? BackupPath, string? CurrentPath,
+    RestoreMappingAction Action, bool HasRetainedActivity, bool CanResolvePath, long? DefaultTarget, RestoreBackupAppOption? ExplicitTarget);
 
 internal sealed record KeepLaterLivePackage(string DirectoryPath, string ResultPath, string ResultHash,
     string SourceHash, string SettingsHash, string SafetyPath, string SafetyHash, KeepLaterRestorePreparation Preparation, int AdjustedSessions, int OmittedBackupRecords)
@@ -17,8 +18,10 @@ internal sealed record KeepLaterLivePackage(string DirectoryPath, string ResultP
     public const string BoundaryPolicy = "keep-later-observed-clipping-v2";
     internal IReadOnlyList<RestoreSessionReview> SessionReview { get; init; } = [];
     internal IReadOnlyList<RestoreAppReview> AppReview { get; init; } = [];
+    internal IReadOnlyList<RestoreBackupAppOption> BackupAppOptions { get; init; } = [];
 
-    public static KeepLaterLivePackage Create(KeepLaterPreparationCapture capture, string sourceHash, string parent)
+    public static KeepLaterLivePackage Create(KeepLaterPreparationCapture capture, string sourceHash, string parent,
+        IReadOnlyDictionary<long, long>? appTargets = null)
     {
         if (capture.ReferenceAt is not { } cutoff || cutoff > capture.ObservedAt)
             throw new InvalidDataException("A valid backup metadata cutoff is required.");
@@ -44,6 +47,7 @@ internal sealed record KeepLaterLivePackage(string DirectoryPath, string ResultP
             + Normalize(current, cutoff, capture.ObservedAt, before: false, sessions, out _);
         KeepLaterRestorePreparation plan;
         RestoreAppReview[] appReview;
+        RestoreBackupAppOption[] options;
         using (var b = Open(backup))
         using (var c = Open(current))
         {
@@ -53,21 +57,29 @@ internal sealed record KeepLaterLivePackage(string DirectoryPath, string ResultP
             var retainedApps = KeepLaterStagingBuilder.ReadRetainedCurrentApps(c, cutoff);
             plan = KeepLaterRestorePreparation.Build(preview, backupState, currentState,
                 HashShared(backup), HashShared(current), RestoreSettingsChoice.KeepCurrent,
-                retainedCurrentApps: retainedApps);
+                retainedCurrentApps: retainedApps, appTargets: appTargets);
             var backupByName = backupState.Apps.ToDictionary(a => a.Process, StringComparer.OrdinalIgnoreCase);
+            var currentByName = currentState.Apps.ToDictionary(a => a.Process, StringComparer.OrdinalIgnoreCase);
             var currentById = currentState.Apps.ToDictionary(a => a.Id);
+            var categoriesById = backupState.Categories.ToDictionary(c => c.Id, c => c.Name);
+            options = backupState.Apps.Select(a => new RestoreBackupAppOption(a.Id, a.Process, a.Path,
+                a.CategoryId is { } categoryId ? categoriesById.GetValueOrDefault(categoryId) : null,
+                currentByName.GetValueOrDefault(a.Process)?.Id)).ToArray();
+            var optionsById = options.ToDictionary(a => a.Id);
             appReview = plan.Apps.Select(mapping =>
             {
                 var currentApp = currentById[mapping.CurrentId];
                 var backupApp = backupByName.GetValueOrDefault(currentApp.Process);
                 var pathDiffers = KeepLaterRestorePreparation.PathsConflict(backupApp?.Path, currentApp.Path);
-                return new RestoreAppReview(currentApp.Process, backupApp?.Path, currentApp.Path, mapping.Action,
-                    retainedApps.Contains(currentApp.Id), pathDiffers);
+                var chosen = plan.AppTargets.TryGetValue(currentApp.Id, out var targetId) ? optionsById[targetId] : null;
+                var retained = retainedApps.Contains(currentApp.Id);
+                return new RestoreAppReview(currentApp.Id, currentApp.Process, chosen is null ? backupApp?.Path : chosen.Path, currentApp.Path, mapping.Action,
+                    retained, pathDiffers && retained, backupApp?.Id, chosen);
             }).ToArray();
         }
         File.WriteAllText(Path.Combine(root, "policy.json"), JsonSerializer.Serialize(new
         {
-            Policy = BoundaryPolicy, Cutoff = cutoff, AdjustedSessions = adjusted, OmittedBackupRecords = omitted, plan.PlanSha256, plan.Blockers, plan.Warnings
+            Policy = BoundaryPolicy, Cutoff = cutoff, AdjustedSessions = adjusted, OmittedBackupRecords = omitted, plan.PlanSha256, plan.Blockers, plan.Warnings, plan.AppTargets
         }));
         var result = Path.Combine(root, "result.db");
         if (!plan.HasUnresolvedIssues)
@@ -77,7 +89,7 @@ internal sealed record KeepLaterLivePackage(string DirectoryPath, string ResultP
         }
         return new(root, result, File.Exists(result) ? KeepLaterStagingBuilder.Hash(result) : "", sourceHash,
             KeepLaterStagingBuilder.Hash(capture.SettingsSnapshot), safety, File.Exists(safety) ? KeepLaterStagingBuilder.Hash(safety) : "", plan, adjusted, omitted)
-        { SessionReview = sessions.AsReadOnly(), AppReview = Array.AsReadOnly(appReview) };
+        { SessionReview = sessions.AsReadOnly(), AppReview = Array.AsReadOnly(appReview), BackupAppOptions = Array.AsReadOnly(options) };
     }
 
     // Normalize copies, never the live DB. No end time is invented for an unobserved open session.

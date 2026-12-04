@@ -4,6 +4,8 @@ namespace TimePilot.WinForms;
 
 internal sealed class KeepLaterLiveReviewForm : Form
 {
+    internal (long CurrentId, long BackupId)? AppSelection { get; private set; }
+
     internal KeepLaterLiveReviewForm(KeepLaterLivePackage package, UiLanguage language)
     {
         var en = language == UiLanguage.English;
@@ -99,26 +101,54 @@ internal sealed class KeepLaterLiveReviewForm : Form
         return page;
     }
 
-    private static TabPage AppPage(KeepLaterLivePackage package, bool en)
+    private TabPage AppPage(KeepLaterLivePackage package, bool en)
     {
         string[] filters = en ? ["All", "Blocking", "Matched", "Added"] : ["전체", "적용 차단", "연결됨", "새로 추가"];
-        string[] headings = en ? ["App", "Backup path", "Current path", "Status", "Current records retained"]
-            : ["앱", "백업 경로", "현재 경로", "판정", "현재 기록 유지"];
-        return GridPage(en ? "App mapping" : "앱 연결", "restoreAppGrid", headings, filters, selected => package.AppReview
+        string[] headings = en ? ["Current app", "Backup app / path", "Current path", "Status", "Current records retained"]
+            : ["현재 앱", "백업 앱 / 경로", "현재 경로", "판정", "현재 기록 유지"];
+        RestoreAppReview[] visible = [];
+        var page = GridPage(en ? "App mapping" : "앱 연결", "restoreAppGrid", headings, filters, selected =>
+        {
+            visible = package.AppReview
             .Where(a => selected switch { 1 => a.Action == RestoreMappingAction.Conflict, 2 => a.Action == RestoreMappingAction.Match,
-                3 => a.Action == RestoreMappingAction.Add, _ => true })
-            .Select(a => new[] { a.Name, a.BackupPath ?? "-", a.CurrentPath ?? "-",
+                3 => a.Action == RestoreMappingAction.Add, _ => true }).ToArray();
+            return visible.Select(a => new[] { a.Name, a.ExplicitTarget is { } target
+                    ? $"{target.Name} [{target.Category ?? (en ? "Uncategorized" : "미분류")}] | {target.Path ?? "-"}"
+                    : a.BackupPath ?? "-", a.CurrentPath ?? "-",
                 (en, a.Action) switch
                 {
-                    (false, RestoreMappingAction.Conflict) when a.PathDiffers && a.HasRetainedActivity => "실행 경로 충돌",
-                    (true, RestoreMappingAction.Conflict) when a.PathDiffers && a.HasRetainedActivity => "Executable path conflict",
+                    (false, RestoreMappingAction.Conflict) when a.CanResolvePath && a.ExplicitTarget is null => "실행 경로 충돌",
+                    (true, RestoreMappingAction.Conflict) when a.CanResolvePath && a.ExplicitTarget is null => "Executable path conflict",
                     (false, RestoreMappingAction.Conflict) => "분류 연결 충돌",
                     (true, RestoreMappingAction.Conflict) => "Category mapping conflict",
                     (false, RestoreMappingAction.Add) => "새로 추가",
                     (true, RestoreMappingAction.Add) => "Added",
+                    _ when a.ExplicitTarget is not null => en ? "User-selected link" : "사용자 지정 연결",
                     _ => en ? "Matched" : "연결됨"
-                }, a.HasRetainedActivity ? (en ? "Yes" : "예") : (en ? "No" : "아니요") }),
-            package.AppReview.Any(a => a.Action == RestoreMappingAction.Conflict) ? 1 : 0);
+                }, a.HasRetainedActivity ? (en ? "Yes" : "예") : (en ? "No" : "아니요") });
+        }, package.AppReview.Any(a => a.Action == RestoreMappingAction.Conflict) ? 1 : 0);
+        var grid = (DataGridView)page.Controls.Find("restoreAppGrid", true).Single();
+        var layout = (TableLayoutPanel)grid.Parent!;
+        layout.RowCount = 3;
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        var edit = new Button { Name = "resolveRestoreApp", AutoSize = true, Text = en ? "Choose backup app..." : "연결할 백업 앱 선택..." };
+        layout.Controls.Add(edit, 0, 2);
+        RestoreAppReview? Selected() => grid.CurrentCell is { RowIndex: var row } && row < visible.Length ? visible[row] : null;
+        void UpdateSelection() => edit.Enabled = Selected()?.CanResolvePath == true;
+        grid.SelectionChanged += (_, _) => UpdateSelection();
+        ((ComboBox)page.Controls.Find("restoreAppGridFilter", true).Single()).SelectedIndexChanged += (_, _) => UpdateSelection();
+        edit.Click += (_, _) =>
+        {
+            if (Selected() is not { CanResolvePath: true } app) return;
+            var choices = package.BackupAppOptions.Where(a => (a.ReservedFor is null || a.ReservedFor == app.Id)
+                && !package.Preparation.AppTargets.Any(pair => pair.Key != app.Id && pair.Value == a.Id)).ToArray();
+            using var dialog = new RestoreAppTargetForm(app, choices, en);
+            if (dialog.ShowDialog(this) != DialogResult.OK || dialog.SelectedTarget is not { } chosen) return;
+            AppSelection = (app.Id, chosen.Id);
+            DialogResult = DialogResult.Retry;
+        };
+        UpdateSelection();
+        return page;
     }
 
     private static TabPage SessionPage(KeepLaterLivePackage package, bool en, bool unresolved)
