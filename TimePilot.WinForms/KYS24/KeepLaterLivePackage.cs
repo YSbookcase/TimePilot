@@ -7,7 +7,7 @@ namespace TimePilot.WinForms.KYS24;
 internal sealed record KeepLaterLivePackage(string DirectoryPath, string ResultPath, string ResultHash,
     string SourceHash, string SettingsHash, string SafetyPath, string SafetyHash, KeepLaterRestorePreparation Preparation, int AdjustedSessions, int OmittedBackupRecords)
 {
-    public const string BoundaryPolicy = "keep-later-observed-clipping-v1";
+    public const string BoundaryPolicy = "keep-later-observed-clipping-v2";
 
     public static KeepLaterLivePackage Create(KeepLaterPreparationCapture capture, string sourceHash, string parent)
     {
@@ -38,7 +38,8 @@ internal sealed record KeepLaterLivePackage(string DirectoryPath, string ResultP
         {
             var preview = KeepLaterRestorePreviewReader.Read(b, c, cutoff, capture.ObservedAt);
             plan = KeepLaterRestorePreparation.Build(preview, CategoryImportService.ReadState(b), CategoryImportService.ReadState(c),
-                HashShared(backup), HashShared(current), RestoreSettingsChoice.KeepCurrent);
+                HashShared(backup), HashShared(current), RestoreSettingsChoice.KeepCurrent,
+                retainedCurrentApps: KeepLaterStagingBuilder.ReadRetainedCurrentApps(c, cutoff));
         }
         File.WriteAllText(Path.Combine(root, "policy.json"), JsonSerializer.Serialize(new
         {
@@ -91,7 +92,7 @@ internal sealed record KeepLaterLivePackage(string DirectoryPath, string ResultP
                 if (end is null)
                 {
                     // Leave unresolved rows intact so preparation reports a blocker instead of throwing.
-                    if (!before || row.Last is null) continue;
+                    if (row.Last is null) continue;
                     end = row.Last;
                 }
                 var start = row.Start;

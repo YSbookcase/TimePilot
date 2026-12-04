@@ -27,15 +27,17 @@ internal sealed class KeepLaterRestorePreparation
     public IReadOnlyList<string> Blockers { get; }
     public IReadOnlyList<string> Warnings { get; }
     public bool HasUnresolvedIssues => Blockers.Count > 0;
+    internal bool ScopedPathConflicts { get; }
     internal int BackupOpenSessions => preview.Tables.Sum(t => t.Backup.Open);
     internal int CurrentOpenSessions => preview.Tables.Sum(t => t.Current.Open);
 
     private KeepLaterRestorePreparation(string backupHash, string currentHash, KeepLaterRestorePreview preview,
         RestoreSettingsChoice settings, List<RestoreRecordSelection> records, List<RestoreIdentityMapping> categories,
-        List<RestoreIdentityMapping> apps, HashSet<string> blockers, HashSet<string> warnings, bool backupHasSettings)
+        List<RestoreIdentityMapping> apps, HashSet<string> blockers, HashSet<string> warnings, bool backupHasSettings, bool scopedPathConflicts)
     {
         this.preview = preview with { Tables = Array.AsReadOnly(preview.Tables.ToArray()) };
         this.backupHasSettings = backupHasSettings;
+        ScopedPathConflicts = scopedPathConflicts;
         BackupSha256 = backupHash;
         CurrentSha256 = currentHash;
         SettingsChoice = settings;
@@ -47,7 +49,7 @@ internal sealed class KeepLaterRestorePreparation
         PlanSha256 = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
         {
             PolicyVersion, BackupSha256, CurrentSha256, preview.ReferenceAt, preview.ReferenceSource,
-            preview.ObservedAt, SettingsChoice, Records, Categories, Apps, Blockers, Warnings
+            preview.ObservedAt, SettingsChoice, Records, Categories, Apps, Blockers, Warnings, ScopedPathConflicts
         })));
     }
 
@@ -62,7 +64,7 @@ internal sealed class KeepLaterRestorePreparation
             && !b.StartsWith("backup-settings-", StringComparison.Ordinal)).ToHashSet(StringComparer.Ordinal);
         AddSettingsBlockers(blockers, settings, backupHasSettings);
         return new(BackupSha256, CurrentSha256, preview, settings, Records.ToList(), Categories.ToList(), Apps.ToList(),
-            blockers, Warnings.ToHashSet(StringComparer.Ordinal), backupHasSettings);
+            blockers, Warnings.ToHashSet(StringComparer.Ordinal), backupHasSettings, ScopedPathConflicts);
     }
 
     private static void AddSettingsBlockers(HashSet<string> blockers, RestoreSettingsChoice settings, bool backupHasSettings)
@@ -74,7 +76,8 @@ internal sealed class KeepLaterRestorePreparation
 
     internal static KeepLaterRestorePreparation Build(KeepLaterRestorePreview preview,
         CategoryImportState? backup, CategoryImportState? current, string backupHash, string currentHash,
-        RestoreSettingsChoice settings = RestoreSettingsChoice.Unspecified, bool backupHasSettings = false)
+        RestoreSettingsChoice settings = RestoreSettingsChoice.Unspecified, bool backupHasSettings = false,
+        IReadOnlySet<long>? retainedCurrentApps = null)
     {
         var blockers = new HashSet<string>(StringComparer.Ordinal);
         var warnings = new HashSet<string>(StringComparer.Ordinal);
@@ -127,7 +130,8 @@ internal sealed class KeepLaterRestorePreparation
                     if (action == RestoreMappingAction.Conflict) blockers.Add("app-category-unmapped");
                     continue;
                 }
-                var pathConflict = !string.IsNullOrWhiteSpace(app.Path) && !string.IsNullOrWhiteSpace(match.Path)
+                var pathConflict = (retainedCurrentApps is null || retainedCurrentApps.Contains(app.Id))
+                    && !string.IsNullOrWhiteSpace(app.Path) && !string.IsNullOrWhiteSpace(match.Path)
                     && !Same(app.Path.Replace('/', '\\'), match.Path.Replace('/', '\\'));
                 var backupCategory = match.CategoryId is { } backupId ? $"backup:{backupId}" : null;
                 var userConflict = Same(app.Source, AppCategorySource.User) && currentCategory != backupCategory;
@@ -145,7 +149,7 @@ internal sealed class KeepLaterRestorePreparation
                 }
             }
         }
-        return new(backupHash, currentHash, preview, settings, records, categories, apps, blockers, warnings, backupHasSettings);
+        return new(backupHash, currentHash, preview, settings, records, categories, apps, blockers, warnings, backupHasSettings, retainedCurrentApps is not null);
     }
 
     private static bool Same(string? a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);

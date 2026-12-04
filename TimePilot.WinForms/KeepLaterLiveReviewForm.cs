@@ -30,8 +30,8 @@ internal sealed class KeepLaterLiveReviewForm : Form
             en ? $"Cutoff: {plan.ReferenceAt:O}" : $"백업 기준 시각: {plan.ReferenceAt:O}",
             en ? $"Boundary-adjusted/observed-end sessions: {package.AdjustedSessions}" : $"경계 조정·관측 종료 처리 세션: {package.AdjustedSessions}개",
             en ? $"Backup records at/after cutoff omitted: {package.OmittedBackupRecords}" : $"기준 시각 이후 백업 기록 제외: {package.OmittedBackupRecords}개",
-            en ? "Crossing sessions retain only the selected side. Open backup sessions end at their last confirmed observation, not an assumed normal exit. Unobserved open sessions block restore."
-                : "경계를 가로지르는 세션은 선택된 쪽 구간만 남깁니다. 진행 중 백업 세션은 마지막 관측까지만 남기며 정상 종료로 가정하지 않습니다. 마지막 관측이 없는 세션은 차단합니다.",
+            en ? "Crossing sessions retain only the selected side. Unclosed sessions with a confirmed observation count only through that observation. Missing end evidence blocks restore."
+                : "경계를 가로지르는 세션은 선택된 쪽 구간만 남깁니다. 종료 시각이 없어도 마지막 관측이 있으면 거기까지만 인정합니다. 종료 근거가 없으면 적용을 차단합니다.",
             en ? "Matched app/category metadata comes from backup. New current apps/categories are retained. Conflicting user assignments block restore."
                 : "같은 앱·분류의 정보는 백업을 기준으로 합니다. 새 현재 앱·분류는 유지하며 사용자 지정 충돌은 차단합니다.",
             ""

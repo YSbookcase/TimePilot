@@ -8,6 +8,41 @@ namespace TimePilot.Tests;
 
 public sealed class KeepLaterLiveRestoreTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PathDifferenceBlocksOnlyWhenCurrentAppRecordsWillBeRetained(bool later)
+    {
+        using var f = new CategoryImportFixture();
+        f.AddApp(f.Source, "editor", @"C:\old\editor.exe");
+        f.AddApp(f.Target, "editor", @"D:\new\editor.exe");
+        if (later)
+            f.Execute(f.TargetDb, "UPDATE foreground_sessions SET started_at='2026-11-22T02:00:00Z', ended_at='2026-11-22T02:10:00Z', last_observed_at='2026-11-22T02:10:00Z', duration_ms=600000;");
+        var package = Package(f);
+        Assert.Equal(later, package.Preparation.Blockers.Contains("app-path-conflict"));
+        Assert.Equal(!later, File.Exists(package.ResultPath));
+        if (!later)
+            Assert.Equal(@"C:\old\editor.exe", Scalar(package.ResultPath, "SELECT executable_path FROM apps;"));
+    }
+
+    [Theory]
+    [InlineData("00:30", 0)]
+    [InlineData("01:00", 0)]
+    [InlineData("02:30", 1)]
+    public void CurrentUnclosedRecordUsesOnlyTheConfirmedObservation(string lastObserved, int retained)
+    {
+        using var f = new CategoryImportFixture();
+        f.AddApp(f.Target, "editor", @"C:\editor.exe");
+        f.Execute(f.TargetDb, $"UPDATE foreground_sessions SET ended_at=NULL, last_observed_at='2026-11-22T{lastObserved}:00Z', duration_ms=NULL;");
+        var before = f.Hash(f.TargetDb);
+        var package = Package(f);
+        Assert.Empty(package.Preparation.Blockers);
+        Assert.Equal(before, f.Hash(f.TargetDb));
+        Assert.Equal((long)retained, Scalar(package.ResultPath, "SELECT COUNT(*) FROM foreground_sessions;"));
+        if (retained != 0)
+            Assert.Equal(5400000L, Scalar(package.ResultPath, "SELECT duration_ms FROM foreground_sessions;"));
+    }
+
     [Fact]
     public async Task UpgradedAppsWithoutCategoryConstraintsCanBeRestored()
     {

@@ -49,7 +49,8 @@ internal static class KeepLaterStagingBuilder
         var reference = approved.ReferenceAt.Value;
         var preview = KeepLaterRestorePreviewReader.Read(backup, current, reference, approved.ObservedAt);
         var recomputed = KeepLaterRestorePreparation.Build(preview, CategoryImportService.ReadState(backup),
-            CategoryImportService.ReadState(current), Hash(backupPath), Hash(currentPath), RestoreSettingsChoice.KeepCurrent);
+            CategoryImportService.ReadState(current), Hash(backupPath), Hash(currentPath), RestoreSettingsChoice.KeepCurrent,
+            retainedCurrentApps: approved.ScopedPathConflicts ? ReadRetainedCurrentApps(current, reference) : null);
         if (recomputed.HasUnresolvedIssues || approved.PlanSha256 != recomputed.PlanSha256)
             throw new InvalidOperationException("Preparation is stale or does not match the frozen snapshots.");
 
@@ -106,6 +107,25 @@ internal static class KeepLaterStagingBuilder
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
                 }
         }
+    }
+
+    internal static HashSet<long> ReadRetainedCurrentApps(SqliteConnection current, DateTimeOffset cutoff)
+    {
+        using var command = current.CreateCommand();
+        command.CommandText = """
+            SELECT app_id, started_at, ended_at FROM foreground_sessions
+            UNION ALL SELECT app_id, started_at, ended_at FROM process_runtime_sessions
+            UNION ALL SELECT foreground_app_id, started_at, ended_at FROM idle_sessions WHERE foreground_app_id IS NOT NULL;
+            """;
+        using var reader = command.ExecuteReader();
+        var apps = new HashSet<long>();
+        while (reader.Read())
+        {
+            var start = DateTimeOffset.Parse(reader.GetString(1), CultureInfo.InvariantCulture);
+            if (start >= cutoff || reader.IsDBNull(2) || DateTimeOffset.Parse(reader.GetString(2), CultureInfo.InvariantCulture) > cutoff)
+                apps.Add(reader.GetInt64(0));
+        }
+        return apps;
     }
 
     private static Dictionary<long, long> CopyCategories(SqliteConnection current, SqliteConnection output,

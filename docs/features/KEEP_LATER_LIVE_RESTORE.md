@@ -21,7 +21,7 @@ Applying requires both a checkbox acknowledging the policy and clicking Apply.
 Current settings are always kept in this first supported mode. Backup-settings
 restore is not silently performed.
 
-## Boundary Policy: keep-later-observed-clipping-v1
+## Boundary Policy: keep-later-observed-clipping-v2
 
 - Require valid backup metadata time, not an inferred heartbeat cutoff.
 - Retain backup records before cutoff and current records at/after cutoff.
@@ -30,12 +30,12 @@ restore is not silently performed.
 - Clip crossing intervals to their selected side on **copies**. Updated duration
   is the smaller of the stored duration (when present) and clipped interval length;
   do not inflate accumulated time. First/last observations are clipped to bounds.
-- Open backup foreground/process/runtime sessions can end only at a confirmed
-  last observation, clipped to cutoff. Mark runtime shutdown reason
+- Open backup or historical current foreground/process/runtime sessions can end
+  only at a confirmed last observation, clipped to the retained side. Mark runtime shutdown reason
   `restore-boundary`, not a normal application exit. No unobserved tail is added.
-- Open current sessions are not guessed: the live workflow closes them before
-  capture. Historical open current records still block. Open backup idle sessions
-  have no observation column and therefore block rather than invent an idle end.
+- The live workflow closes active current sessions before capture. Unclosed
+  historical rows without a confirmed observation still block if not already
+  excluded by the backup cutoff. Idle sessions have no observation column.
   The review reports the unresolved counts for backup and current data separately.
   A blocked plan produces no result database or safety ZIP (the operation folder
   and diagnostic copies can still remain).
@@ -44,6 +44,11 @@ restore is not silently performed.
   plan. Backup metadata wins for matched app/category identities as shown in
   review; new current identities are retained. The existing user-assignment
   conflict blocker is not bypassed.
+- A path difference blocks only when the current app is referenced by a retained
+  foreground/process/idle record. Otherwise backup metadata remains authoritative
+  for the matched app. Explicit user classification conflicts are still checked,
+  even when no current activity for the app is retained. The offline preview
+  retains its conservative analysis policy.
 
 An upgraded `apps` table may lack one or both category foreign-key declarations
 because historical upgrades added those columns without `REFERENCES`. Both
