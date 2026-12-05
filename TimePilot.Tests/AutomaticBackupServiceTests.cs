@@ -283,7 +283,13 @@ namespace TimePilot.Tests
                 Directory.CreateDirectory(paths.BackupDirectory);
                 CreateOldAutomaticBackup(paths.BackupDirectory, "2026-09-19-010000", 3);
                 CreateOldAutomaticBackup(paths.BackupDirectory, "2026-09-20-010000", 2);
-                var preserved = new[] { "manual.zip", "ActiveLogbook-before-development-test.zip", "safety.zip", "timepilot.db" };
+                var preserved = new[]
+                {
+                    "manual.zip", "ActiveLogbook-before-development-test.zip", "safety.zip", "timepilot.db",
+                    "ActiveLogbook-auto-backup-manual-copy.zip",
+                    "ActiveLogbook-auto-backup-2026-09-20-010000-copy.zip",
+                    "ActiveLogbook-auto-backup-2026-02-30-010000.zip"
+                };
                 foreach (var name in preserved)
                     File.WriteAllText(Path.Combine(paths.BackupDirectory, name), "keep");
 
