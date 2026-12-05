@@ -114,6 +114,24 @@ public sealed class KeepLaterStagingBuilderTests
         Assert.Empty(Directory.GetFiles(f.Root, "ActiveLogbook-staging-*"));
     }
 
+    [Fact]
+    public void LegacyBackupAndNewCurrentDbKeepUnconfirmedProcessEnds()
+    {
+        using var f = new CategoryImportFixture();
+        Populate(f);
+        f.Execute(f.SourceDb, "ALTER TABLE process_runtime_sessions DROP COLUMN end_unconfirmed;");
+        f.Execute(f.SourceDb, "ALTER TABLE foreground_sessions DROP COLUMN end_unconfirmed;");
+        f.Execute(f.TargetDb, "UPDATE process_runtime_sessions SET end_unconfirmed=1;");
+        f.Execute(f.TargetDb, "UPDATE foreground_sessions SET end_unconfirmed=1;");
+        var plan = Prepare(f);
+        Assert.Empty(plan.Blockers);
+        KeepLaterStagingBuilder.Build(f.SourceDb, f.TargetDb, Output(f), plan);
+        Assert.Equal(1L, Scalar(Output(f), "SELECT end_unconfirmed FROM process_runtime_sessions WHERE started_at LIKE '%T02:%';"));
+        Assert.Equal(0L, Scalar(Output(f), "SELECT end_unconfirmed FROM process_runtime_sessions WHERE started_at LIKE '%T00:%';"));
+        Assert.Equal(1L, Scalar(Output(f), "SELECT end_unconfirmed FROM foreground_sessions WHERE started_at LIKE '%T02:%';"));
+        Assert.Equal(0L, Scalar(Output(f), "SELECT end_unconfirmed FROM foreground_sessions WHERE started_at LIKE '%T00:%';"));
+    }
+
     [Theory]
     [InlineData("table")]
     [InlineData("column")]

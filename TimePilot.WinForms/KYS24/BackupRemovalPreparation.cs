@@ -39,27 +39,29 @@ internal sealed class BackupRemovalPreparation
         return new BackupRemovalPreparation(AppDataPaths.DataDirectory, roots.ToArray());
     }
 
-    internal string ValidateDestination(string path, bool requireNew = true)
+    internal string ValidateDestination(string path, bool requireNew = true) => ValidateExternalFilePath(path, ".zip", requireNew);
+
+    internal string ValidateExternalFilePath(string path, string extension, bool requireNew = true)
     {
         if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path))
-            throw new ArgumentException("Choose an absolute path for an external ZIP backup.");
+            throw new ArgumentException("Choose an absolute path for the external file.");
         var fullPath = Path.GetFullPath(path);
-        if (!string.Equals(Path.GetExtension(fullPath), ".zip", StringComparison.OrdinalIgnoreCase))
-            throw new ArgumentException("The backup must be a ZIP file.");
+        if (!string.Equals(Path.GetExtension(fullPath), extension, StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException($"The output must be a {extension} file.");
         foreach (var root in protectedDirectories)
         {
             var prefix = Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar;
             if (fullPath.Equals(root, StringComparison.OrdinalIgnoreCase)
                 || fullPath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-                throw new ArgumentException("Save the backup outside the application, data and package folders.");
+                throw new ArgumentException("Save the output outside the application, data and package folders.");
         }
         for (var current = fullPath; !string.IsNullOrEmpty(current); current = Path.GetDirectoryName(current))
         {
             if (Path.Exists(current) && (File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
-                throw new ArgumentException("Choose a backup location without symbolic links or junctions.");
+                throw new ArgumentException("Choose an output location without symbolic links or junctions.");
         }
         if (requireNew && Path.Exists(fullPath))
-            throw new IOException("Choose a new backup file name. Existing backups will not be overwritten.");
+            throw new IOException("Choose a new output file name. Existing files will not be overwritten.");
         return fullPath;
     }
 

@@ -12,12 +12,12 @@ namespace TimePilot.WinForms
         public RestoreSafetyBackupChoiceForm(UiLanguage language)
         {
             isEnglish = language == UiLanguage.English;
-            InitializeComponent();
+            InitializeComponent(language);
         }
 
         public RestoreSafetyBackupChoice Choice { get; private set; } = RestoreSafetyBackupChoice.Cancel;
 
-        private void InitializeComponent()
+        private void InitializeComponent(UiLanguage language)
         {
             var iconBox = new PictureBox();
             var messageLabel = new Label();
@@ -25,7 +25,7 @@ namespace TimePilot.WinForms
 
             SuspendLayout();
 
-            Text = isEnglish ? "ActiveLogbook full restore" : "ActiveLogbook 전체 복원";
+            Text = UiText.Main.DataRestoreTitleFor(language);
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;

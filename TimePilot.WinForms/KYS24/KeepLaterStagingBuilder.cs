@@ -16,10 +16,10 @@ internal static class KeepLaterStagingBuilder
         ["apps"] = ["id", "process_name", "display_name", "executable_path", "first_seen_at", "last_seen_at", "primary_category_id", "primary_category_source", "primary_category_updated_at", "recommended_category_id", "recommended_category_reason", "recommended_category_confidence", "recommended_category_updated_at", "user_alias", "is_excluded"],
         ["app_observations"] = ["id", "app_id", "process_name", "display_name", "executable_path", "normalized_executable_path", "file_description", "product_name", "company_name", "first_seen_at", "last_seen_at", "observed_count"],
         ["app_runtime_sessions"] = ["id", "started_at", "ended_at", "duration_ms", "last_heartbeat_at", "shutdown_reason", "system_booted_at", "app_version"],
-        ["foreground_sessions"] = ["id", "app_id", "started_at", "ended_at", "duration_ms", "last_observed_at"],
+        ["foreground_sessions"] = ["id", "app_id", "started_at", "ended_at", "duration_ms", "last_observed_at", "end_unconfirmed"],
         ["idle_sessions"] = ["id", "started_at", "ended_at", "duration_ms", "threshold_ms", "foreground_app_id"],
-        ["process_runtime_sessions"] = ["id", "app_id", "process_id", "started_at", "ended_at", "duration_ms", "first_observed_at", "last_observed_at", "tracking_scope", "has_main_window", "is_current_session_process"],
-        ["system_events"] = ["id", "event_type", "occurred_at", "app_runtime_session_id", "system_booted_at", "details"]
+        ["process_runtime_sessions"] = ["id", "app_id", "process_id", "started_at", "ended_at", "duration_ms", "first_observed_at", "last_observed_at", "tracking_scope", "has_main_window", "is_current_session_process", "end_unconfirmed"],
+        ["system_events"] = ["id", "event_type", "occurred_at", "app_runtime_session_id", "system_booted_at", "details", "imported"]
     };
     private static readonly string[] RecordTables = ["app_runtime_sessions", "foreground_sessions", "idle_sessions", "process_runtime_sessions", "system_events"];
 
@@ -66,6 +66,9 @@ internal static class KeepLaterStagingBuilder
             {
                 DataBackupService.BackupDatabaseWithRetry(backup, destination);
                 Execute(destination, "PRAGMA journal_mode=DELETE;");
+                TimePilotStorage.EnsureProcessEndUnconfirmedColumn(destination);
+                TimePilotStorage.EnsureForegroundEndUnconfirmedColumn(destination);
+                TimePilotStorage.EnsureImportedSystemEventsColumn(destination);
                 using (var transaction = destination.BeginTransaction())
                 {
                     // Delete children first. Metadata stays backup-based, including observations of matched apps.
@@ -204,7 +207,11 @@ internal static class KeepLaterStagingBuilder
     private static IEnumerable<Dictionary<string, object>> ReadRows(SqliteConnection source, string table)
     {
         using var command = source.CreateCommand();
-        command.CommandText = $"SELECT {string.Join(',', Columns[table])} FROM {table} ORDER BY id;";
+        var optional = OptionalColumn(table);
+        var columns = optional is not null && !TimePilotStorage.ColumnExists(source, table, optional)
+            ? Columns[table].Select(c => c == optional ? $"0 AS {optional}" : c)
+            : Columns[table].AsEnumerable();
+        command.CommandText = $"SELECT {string.Join(',', columns)} FROM {table} ORDER BY id;";
         using var reader = command.ExecuteReader();
         while (reader.Read())
         {
@@ -248,7 +255,11 @@ internal static class KeepLaterStagingBuilder
                     throw new InvalidDataException("Staging requires an INTEGER primary key named id.");
                 actual.Add(reader.GetString(1));
             }
-            if (!actual.SetEquals(table.Value)) throw new InvalidDataException($"Unsupported columns in {table.Key}.");
+            var optional = OptionalColumn(table.Key);
+            if (!actual.SetEquals(table.Value) &&
+                !(optional is not null && !actual.Contains(optional)
+                    && actual.SetEquals(table.Value.Where(column => column != optional))))
+                throw new InvalidDataException($"Unsupported columns in {table.Key}.");
         }
         foreach (var table in Columns.Keys)
         {
@@ -278,6 +289,13 @@ internal static class KeepLaterStagingBuilder
         }
         CheckAppCategoryReferences(source);
     }
+
+    private static string? OptionalColumn(string table) => table switch
+    {
+        "process_runtime_sessions" or "foreground_sessions" => "end_unconfirmed",
+        "system_events" => "imported",
+        _ => null
+    };
 
     internal static void ValidateSnapshot(string path)
     {
@@ -360,7 +378,7 @@ internal static class KeepLaterStagingBuilder
         CheckSidecars(fullPath);
         return fullPath;
     }
-    private static void CheckSidecars(string path)
+    internal static void CheckSidecars(string path)
     {
         if (new[] { "-wal", "-shm", "-journal" }.Any(s => Path.Exists(path + s)))
             throw new InvalidOperationException("Snapshot and output paths must not have WAL, SHM or journal sidecars.");

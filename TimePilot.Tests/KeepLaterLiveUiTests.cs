@@ -7,6 +7,64 @@ namespace TimePilot.Tests;
 
 public sealed class KeepLaterLiveUiTests
 {
+    [Fact]
+    public void CancelingAnOwnedRestoreDialogLeavesTheSameChooserOpenUntilCompletion()
+    {
+        Exception? error = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var plan = new DataBackupRestorePlan(true, true, 0, null, DataBackupRecordCounts.Empty, null);
+                var fullAttempts = 0;
+                var keepAttempts = 0;
+                var chooserStayedOpen = false;
+                using var chooser = new RestoreModeChoiceForm(UiLanguage.Korean, plan, allowKeepLater: true,
+                    restoreFromBackup: owner =>
+                    {
+                        fullAttempts++;
+                        var selection = Assert.IsType<RestoreModeChoiceForm>(owner);
+                        using var confirmation = new RestoreSafetyBackupChoiceForm(UiLanguage.Korean);
+                        confirmation.Shown += (_, _) =>
+                        {
+                            chooserStayedOpen = selection.Visible && !Find<Button>(selection, "continueFullRestore").Enabled;
+                            confirmation.BeginInvoke((Action)confirmation.Close);
+                        };
+                        Assert.NotEqual(DialogResult.OK, confirmation.ShowDialog(owner));
+                        return Task.FromResult(RestoreAttemptOutcome.ReturnToModes);
+                    },
+                    restoreKeepLater: _ => Task.FromResult(++keepAttempts == 1
+                        ? RestoreAttemptOutcome.ReturnToModes : RestoreAttemptOutcome.Finished));
+                chooser.Show();
+                var handle = chooser.Handle;
+                var full = Find<RadioButton>(chooser, "restoreModeFullReplace");
+                var keep = Find<RadioButton>(chooser, "restoreModeKeepLater");
+                var next = Find<Button>(chooser, "continueFullRestore");
+                full.Checked = true;
+                chooser.ContinueSelectedModeAsync().GetAwaiter().GetResult();
+                Assert.True(chooserStayedOpen);
+                Assert.True(chooser.Visible && full.Checked && next.Enabled);
+                Assert.Equal(handle, chooser.Handle);
+                Assert.Equal(DialogResult.None, chooser.DialogResult);
+                keep.Checked = true;
+                chooser.ContinueSelectedModeAsync().GetAwaiter().GetResult();
+                Assert.Equal(DialogResult.None, chooser.DialogResult);
+                Assert.True(keep.Checked && next.Enabled);
+                Assert.Equal(RestoreModeChoice.Cancel, chooser.Choice);
+                chooser.ContinueSelectedModeAsync().GetAwaiter().GetResult();
+                Assert.Equal(1, fullAttempts);
+                Assert.Equal(2, keepAttempts);
+                Assert.Equal(DialogResult.OK, chooser.DialogResult);
+                Assert.Equal(RestoreModeChoice.KeepLater, chooser.Choice);
+            }
+            catch (Exception ex) { error = ex; }
+        }) { IsBackground = true };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(20)));
+        if (error is not null) ExceptionDispatchInfo.Capture(error).Throw();
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(1)]

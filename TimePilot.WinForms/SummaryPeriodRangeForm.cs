@@ -20,7 +20,7 @@ namespace TimePilot.WinForms
             DateTime startDate,
             DateTime endDate,
             DateTime today,
-            Func<DateTime, DateTime, IReadOnlyList<DateTime>> getRecordedDates)
+            Func<DateTime, DateTime, IReadOnlyList<DateTime>> getRecordedDates, string? title = null)
         {
             this.today = today.Date;
             this.getRecordedDates = getRecordedDates;
@@ -29,7 +29,7 @@ namespace TimePilot.WinForms
             if (EndDate < StartDate)
                 EndDate = StartDate;
 
-            InitializeComponent();
+            InitializeComponent(title);
             UpdateDateTexts();
         }
 
@@ -37,7 +37,7 @@ namespace TimePilot.WinForms
 
         public DateTime EndDate { get; private set; }
 
-        private void InitializeComponent()
+        private void InitializeComponent(string? title)
         {
             var mainPanel = new TableLayoutPanel();
             var startLabel = new Label();
@@ -48,7 +48,7 @@ namespace TimePilot.WinForms
 
             SuspendLayout();
 
-            Text = UiText.SummaryPeriod.CustomRangeTitle;
+            Text = title ?? UiText.SummaryPeriod.CustomRangeTitle;
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
@@ -233,5 +233,15 @@ namespace TimePilot.WinForms
             return date.ToString("yyyy-MM-dd (ddd)", CultureInfo.CurrentCulture);
         }
 
+        internal static BackupImportPeriod? PickBackupImportPeriod(Form owner, bool english, DateTime preferred,
+            BackupImportPeriod? initial = null)
+        {
+            var today = DateTime.Today;
+            using var calendar = new SummaryPeriodRangeForm(initial?.StartDate ?? preferred, initial?.EndDate ?? preferred,
+                today, (_, _) => [], english ? "Choose backup import dates" : "백업에서 가져올 기간 선택");
+            return calendar.ShowDialog(owner) == DialogResult.OK
+                ? BackupImportPeriod.FromLocalDates(calendar.StartDate, calendar.EndDate)
+                : null;
+        }
     }
 }

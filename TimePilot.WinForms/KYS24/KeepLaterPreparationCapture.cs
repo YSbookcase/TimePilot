@@ -3,7 +3,7 @@ using Microsoft.Data.Sqlite;
 
 namespace TimePilot.WinForms.KYS24;
 
-// Owns temporary frozen evidence only. The caller must pause/close recording before Capture.
+// Owns temporary frozen evidence only. Apply callers pause recording; read-only previews may use the SQLite online snapshot.
 internal sealed class KeepLaterPreparationCapture : IDisposable
 {
     private readonly string root;
@@ -30,7 +30,8 @@ internal sealed class KeepLaterPreparationCapture : IDisposable
         this.backupHasSettings = backupHasSettings;
     }
 
-    public static KeepLaterPreparationCapture Capture(string backupZip, string currentDatabase, string currentSettings, DateTimeOffset observedAt)
+    public static KeepLaterPreparationCapture Capture(string backupZip, string currentDatabase, string currentSettings,
+        DateTimeOffset observedAt, bool allowMissingCurrentSettings = false)
     {
         using var archive = ZipFile.OpenRead(backupZip);
         foreach (var name in new[] { "timepilot.db", "metadata.json", "settings.json" })
@@ -44,8 +45,16 @@ internal sealed class KeepLaterPreparationCapture : IDisposable
         {
             database.ExtractToFile(capture.Backup, overwrite: false);
             DataBackupService.CreateDatabaseSnapshot(currentDatabase, capture.Current);
-            using var settingsLease = new FileStream(currentSettings, FileMode.Open, FileAccess.Read, FileShare.Read);
-            using (var target = new FileStream(capture.Settings, FileMode.CreateNew, FileAccess.Write, FileShare.None)) settingsLease.CopyTo(target);
+            try
+            {
+                using var settingsLease = new FileStream(currentSettings, FileMode.Open, FileAccess.Read, FileShare.Read);
+                using var target = new FileStream(capture.Settings, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                settingsLease.CopyTo(target);
+            }
+            catch (FileNotFoundException) when (allowMissingCurrentSettings)
+            {
+                File.WriteAllText(capture.Settings, "{}");
+            }
             return capture;
         }
         catch { capture.Dispose(); throw; }

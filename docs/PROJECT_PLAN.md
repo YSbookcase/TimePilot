@@ -205,11 +205,11 @@ Current design principles:
 - [x] Windows installer
 - [x] Korean and English UI with a first-run default based on the Windows display language
 - [x] Full backup and full restore
-  - Merge restore is a Pro candidate; see `docs/features/RESTORE_MERGE_POLICY.md` for the policy.
+- [ ] Validate and release both Community ZIP restore modes: restore with post-backup records kept, and append missing backup records without replacing the current database. See [Restore Merge Policy](features/RESTORE_MERGE_POLICY.md).
 - [ ] Complete Microsoft Store public release and installation/update verification
 - [ ] Manage advanced analytics, reporting, and detailed tracking in the private Pro repository
 
-Do not expand weekly/monthly/yearly analytics, heatmaps, time-of-day patterns, goals and alerts, advanced backup/restore, detailed tracking, or data encryption as base Community functionality. Implement those features in the private Pro repository according to the boundary in `docs/PRO_EDITION_STRATEGY.ko.md`.
+Do not expand weekly/monthly/yearly analytics, heatmaps, time-of-day patterns, goals and alerts, detailed tracking, or data encryption as base Community functionality. Implement those features in the private Pro repository according to the boundary in `docs/PRO_EDITION_STRATEGY.ko.md`.
 
 ---
 
