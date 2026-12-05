@@ -8,6 +8,17 @@ namespace TimePilot.Tests;
 
 public sealed class CurrentFirstForegroundPreviewTests
 {
+    [Theory]
+    [InlineData(false, @"C:\sandbox\timepilot.db", false)]
+    [InlineData(true, null, false)]
+    [InlineData(true, "timepilot.db", false)]
+    [InlineData(true, @"C:\other\timepilot.db", false)]
+    [InlineData(true, @"c:/sandbox/timepilot.db", true)]
+    public void SharedImportRequiresADevelopmentLaunchAndTheExactDatabase(bool development, string? configured, bool expected)
+    {
+        Assert.Equal(expected, TimePilot.WinForms.Form1.IsSharedDataImportEnabled(development, @"C:\sandbox\timepilot.db", configured));
+    }
+
     [Fact]
     public void FilterPartitionsALargePreviewOnlyOnce()
     {
@@ -351,6 +362,16 @@ public sealed class CurrentFirstForegroundPreviewTests
                     Assert.True(Find<Button>(readOnlyPreview, "chooseImportPeriod").Visible);
                     Assert.Empty(readOnlyPreview.Controls.Find("applyForegroundImport", true));
                     Assert.Empty(readOnlyPreview.Controls.Find("createForegroundImportTestDb", true));
+                }
+                using (var sharedApply = new CurrentFirstForegroundPreviewForm(fullPreview, english,
+                    viewState: new(false, 0, CreateSafetyBackup: false), applyDatabase: @"C:\sandbox\timepilot.db",
+                    safetyBackupDirectory: @"C:\sandbox\backups", requireSafetyBackup: true))
+                {
+                    sharedApply.Show();
+                    var required = Find<CheckBox>(sharedApply, "createPreImportSafetyBackup");
+                    Assert.True(required.Checked);
+                    Assert.False(required.Enabled);
+                    Assert.True(sharedApply.ViewState.CreateSafetyBackup);
                 }
                 var row = new ForegroundPreviewRow("editor", start, start.AddHours(1),
                     new(1, ForegroundImportDecision.SameAppOverlapSkipped, []),

@@ -10,6 +10,7 @@ internal sealed class CurrentFirstForegroundPreviewForm : Form
     internal const int PageSize = 500;
     private readonly Func<ForegroundOverlapPolicy, string, Task<ForegroundImportTestOutput>>? build;
     private readonly bool en;
+    private readonly bool requireSafetyBackup;
     private readonly Button create = new() { Name = "createForegroundImportTestDb", AutoSize = true };
     private readonly Button apply = new() { Name = "applyForegroundImport", AutoSize = true };
     private readonly CheckBox edges;
@@ -42,10 +43,13 @@ internal sealed class CurrentFirstForegroundPreviewForm : Form
     internal CurrentFirstForegroundPreviewForm(CurrentFirstForegroundPreview preview, bool en,
         Func<ForegroundOverlapPolicy, string, Task<ForegroundImportTestOutput>>? build = null,
         ForegroundPreviewViewState? viewState = null, Func<BackupImportPeriod?, Task<CurrentFirstForegroundPreview>>? reanalyze = null, string? applyDatabase = null,
-        string? safetyBackupDirectory = null, bool allowFullPreview = false)
+        string? safetyBackupDirectory = null, bool allowFullPreview = false, bool requireSafetyBackup = false)
     {
         this.en = en;
         this.build = build;
+        this.requireSafetyBackup = requireSafetyBackup;
+        if (requireSafetyBackup && (applyDatabase is null || string.IsNullOrWhiteSpace(safetyBackupDirectory)))
+            throw new ArgumentException("Shared data import requires a safety backup destination.", nameof(safetyBackupDirectory));
         Text = en ? "Backup record import preview" : "백업 기록 가져오기 미리보기";
         StartPosition = FormStartPosition.CenterParent;
         AutoScaleMode = AutoScaleMode.Font;
@@ -233,10 +237,13 @@ internal sealed class CurrentFirstForegroundPreviewForm : Form
         nextPage.Click += (_, _) => RefreshRows(1);
         pager.Controls.AddRange([previousPage, pageLabel, nextPage]);
         layout.Controls.Add(pager, 0, 4);
-        safetyBackup.Checked = viewState?.CreateSafetyBackup ?? true;
+        safetyBackup.Checked = requireSafetyBackup || (viewState?.CreateSafetyBackup ?? true);
+        safetyBackup.Enabled = !requireSafetyBackup;
         if (applyDatabase is not null && safetyBackupDirectory is not null)
         {
-            safetyBackup.Text = en ? "Create a safety backup before importing" : "가져오기 전 안전 백업 만들기";
+            safetyBackup.Text = requireSafetyBackup
+                ? (en ? "Safety backup required before importing" : "가져오기 전 안전 백업 필수")
+                : (en ? "Create a safety backup before importing" : "가져오기 전 안전 백업 만들기");
             layout.Controls.Add(safetyBackup, 0, 5);
         }
 
@@ -270,7 +277,7 @@ internal sealed class CurrentFirstForegroundPreviewForm : Form
                     ? $"Recheck and add records to the database below?\r\nForeground: {segments:N0}\r\nIdle: {idleCount:N0}\r\nProcess runtime: {processCount:N0}\r\nActiveLogbook runtime: {recorderCount:N0}\r\nWindows events: {eventCount:N0}\r\n\r\nRecording pauses during apply only. Existing records and settings are kept. Imported runtime can change historical coverage.\r\n\r\n{applyDatabase}"
                     : $"아래 DB에 추가할 기록을 다시 확인하고 가져올까요?\r\n전경 앱 기록: {segments:N0}개\r\n유휴 기록: {idleCount:N0}개\r\n프로세스 실행 기록: {processCount:N0}개\r\nActiveLogbook 실행 기록: {recorderCount:N0}개\r\nWindows 이벤트: {eventCount:N0}개\r\n\r\n적용 중에만 기록을 잠시 멈춥니다. 기존 기록과 설정은 유지되며, 추가된 실행 기록에 따라 과거 추적률은 달라질 수 있습니다.\r\n\r\n{applyDatabase}";
                 if (safetyBackupDirectory is not null)
-                    message += safetyBackup.Checked
+                    message += requireSafetyBackup || safetyBackup.Checked
                         ? (en ? "\r\n\r\nSafety backup folder:\r\n" : "\r\n\r\n안전 백업 저장 폴더:\r\n") + safetyBackupDirectory
                         : (en ? "\r\n\r\nNo safety backup will be created." : "\r\n\r\n안전 백업을 만들지 않습니다.");
                 message += (en ? "\r\n\r\nImport dates: " : "\r\n\r\n가져올 기간: ") + PeriodText();
@@ -450,7 +457,8 @@ internal sealed class CurrentFirstForegroundPreviewForm : Form
                 {
                     analysisProgress.Visible = false;
                     choosePeriod.Enabled = clearPeriod.Enabled = refresh.Enabled = close.Enabled = true;
-                    edges.Enabled = filter.Enabled = recordType.Enabled = safetyBackup.Enabled = true;
+                    edges.Enabled = filter.Enabled = recordType.Enabled = true;
+                    safetyBackup.Enabled = !requireSafetyBackup;
                     RefreshRows();
                 }
             }
@@ -544,7 +552,8 @@ internal sealed class CurrentFirstForegroundPreviewForm : Form
             building = false;
             if (!IsDisposed)
             {
-                edges.Enabled = filter.Enabled = recordType.Enabled = close.Enabled = refresh.Enabled = safetyBackup.Enabled = true;
+                edges.Enabled = filter.Enabled = recordType.Enabled = close.Enabled = refresh.Enabled = true;
+                safetyBackup.Enabled = !requireSafetyBackup;
                 previousPage.Enabled = canGoBack;
                 nextPage.Enabled = canGoForward;
                 choosePeriod.Enabled = clearPeriod.Enabled = true;
