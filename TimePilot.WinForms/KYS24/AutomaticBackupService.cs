@@ -70,7 +70,7 @@ namespace TimePilot.WinForms.KYS24
                 $"{FileNamePrefix}{timestamp}.zip");
 
             var backupService = new DataBackupService(_dataDirectory);
-            backupService.CreateBackup(backupPath, now);
+            backupService.CreateBackup(backupPath, now, overwrite: false, requireDatabase: true);
             var deletedCount = ApplyRetentionPolicy(targetDirectory, keepCount, backupPath);
             return new AutomaticBackupResult(AutomaticBackupResultKind.Created, backupPath, deletedCount);
         }

@@ -220,6 +220,34 @@ namespace TimePilot.Tests
         }
 
         [Fact]
+        public void CreateIfDue_LeavesExistingBackupsAloneWhenTheNewFileNameCollides()
+        {
+            var paths = CreateTestPaths();
+            try
+            {
+                CreateValidDatabase(paths.DatabasePath);
+                var now = new DateTimeOffset(2026, 9, 22, 12, 0, 0, TimeSpan.Zero);
+                var service = new AutomaticBackupService(paths.DataDirectory);
+                var first = service.CreateIfDue(paths.BackupDirectory, 2, now, lastSuccessAt: null);
+                var existingPath = Assert.IsType<string>(first.BackupPath);
+                var original = File.ReadAllBytes(existingPath);
+                var older = CreateOldAutomaticBackup(paths.BackupDirectory, "2026-09-19-010000", 5);
+
+                Assert.ThrowsAny<IOException>(() =>
+                    service.CreateIfDue(paths.BackupDirectory, 1, now, lastSuccessAt: null));
+
+                Assert.Equal(original, File.ReadAllBytes(existingPath));
+                Assert.True(new DataBackupService(paths.DataDirectory).InspectBackup(existingPath).HasDatabase);
+                Assert.True(File.Exists(older));
+                Assert.Equal(2, Directory.EnumerateFiles(paths.BackupDirectory).Count());
+            }
+            finally
+            {
+                DeleteTestRoot(paths.Root);
+            }
+        }
+
+        [Fact]
         public void CreateIfDue_ProtectsCreatedBackupAfterClockMovesBackwards()
         {
             var paths = CreateTestPaths();
