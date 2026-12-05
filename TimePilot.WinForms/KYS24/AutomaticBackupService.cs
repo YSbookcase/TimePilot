@@ -5,6 +5,7 @@ namespace TimePilot.WinForms.KYS24
     internal sealed class AutomaticBackupService
     {
         internal const string FileNamePrefix = "ActiveLogbook-auto-backup-";
+        private const string FileNameTimestampFormat = "yyyy-MM-dd-HHmmss";
 
         private readonly string _dataDirectory;
 
@@ -63,12 +64,13 @@ namespace TimePilot.WinForms.KYS24
             }
 
             Directory.CreateDirectory(targetDirectory);
+            var timestamp = now.ToLocalTime().ToString(FileNameTimestampFormat, CultureInfo.InvariantCulture);
             var backupPath = Path.Combine(
                 targetDirectory,
-                $"{FileNamePrefix}{now.ToLocalTime():yyyy-MM-dd-HHmmss}.zip");
+                $"{FileNamePrefix}{timestamp}.zip");
 
             var backupService = new DataBackupService(_dataDirectory);
-            backupService.CreateBackup(backupPath, now);
+            backupService.CreateBackup(backupPath, now, overwrite: false, requireDatabase: true);
             var deletedCount = ApplyRetentionPolicy(targetDirectory, keepCount, backupPath);
             return new AutomaticBackupResult(AutomaticBackupResultKind.Created, backupPath, deletedCount);
         }
@@ -95,10 +97,12 @@ namespace TimePilot.WinForms.KYS24
         {
             var automaticBackups = Directory
                 .EnumerateFiles(backupDirectory, $"{FileNamePrefix}*.zip", SearchOption.TopDirectoryOnly)
-                .Select(path => new FileInfo(path))
-                .OrderByDescending(file => string.Equals(file.FullName, createdBackupPath, StringComparison.OrdinalIgnoreCase))
-                .ThenByDescending(GetBackupSortTime)
-                .ThenByDescending(file => file.Name, StringComparer.OrdinalIgnoreCase)
+                .Select(path => (Path: path, Timestamp: GetAutomaticBackupTimestamp(path)))
+                .Where(backup => backup.Timestamp.HasValue)
+                .OrderByDescending(backup => string.Equals(backup.Path, createdBackupPath, StringComparison.OrdinalIgnoreCase))
+                .ThenByDescending(backup => backup.Timestamp)
+                .ThenByDescending(backup => backup.Path, StringComparer.OrdinalIgnoreCase)
+                .Select(backup => new FileInfo(backup.Path))
                 .ToList();
             var deletedCount = 0;
             foreach (var oldBackup in automaticBackups.Skip(keepCount))
@@ -117,23 +121,19 @@ namespace TimePilot.WinForms.KYS24
             return deletedCount;
         }
 
-        private static DateTime GetBackupSortTime(FileInfo file)
+        private static DateTime? GetAutomaticBackupTimestamp(string path)
         {
-            var timestamp = Path.GetFileNameWithoutExtension(file.Name);
-            if (timestamp.StartsWith(FileNamePrefix, StringComparison.OrdinalIgnoreCase))
-                timestamp = timestamp[FileNamePrefix.Length..];
-
-            if (DateTime.TryParseExact(
-                timestamp,
-                "yyyy-MM-dd-HHmmss",
+            var fileName = Path.GetFileNameWithoutExtension(path);
+            if (!Path.GetExtension(path).Equals(".zip", StringComparison.OrdinalIgnoreCase)
+                || !fileName.StartsWith(FileNamePrefix, StringComparison.OrdinalIgnoreCase)
+                || fileName.Length != FileNamePrefix.Length + FileNameTimestampFormat.Length)
+                return null;
+            return DateTime.TryParseExact(
+                fileName.AsSpan(FileNamePrefix.Length),
+                FileNameTimestampFormat,
                 CultureInfo.InvariantCulture,
                 DateTimeStyles.None,
-                out var parsed))
-            {
-                return parsed;
-            }
-
-            return file.LastWriteTimeUtc;
+                out var parsed) ? parsed : null;
         }
     }
 
