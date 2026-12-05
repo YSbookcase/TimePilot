@@ -8,6 +8,18 @@ namespace TimePilot.WinForms
         private readonly UiLanguage language;
         private readonly Func<IProgress<RestoreAnalysisProgress>, DataBackupDetailedComparison?>? detailedComparisonLoader;
         private readonly Func<bool> confirmReanalysis;
+        private readonly Func<Form, Task>? prepareFrozen;
+        private readonly Func<Form, Task<RestoreAttemptOutcome>>? previewCurrentImport;
+        private readonly Func<Form, Task<RestoreAttemptOutcome>>? previewCurrentImportForPeriod;
+        private readonly Func<Form, Task<RestoreAttemptOutcome>>? restoreFromBackup;
+        private readonly Func<Form, Task<RestoreAttemptOutcome>>? restoreKeepLater;
+        private readonly Button frozenPreparationButton = new();
+        private bool isPreparingFrozen;
+        private readonly bool allowKeepLater;
+        private readonly bool allowCurrentImport;
+        private RestoreModeChoice selectedMode = RestoreModeChoice.FullReplace;
+        private readonly List<RadioButton> modeButtons = new();
+        private readonly Label restoreWarning = new();
         private DataBackupRestorePlan plan;
         private readonly Label planLabel = new();
         private Label? keepLaterDescriptionLabel;
@@ -15,6 +27,7 @@ namespace TimePilot.WinForms
         private readonly Button detailedAnalysisButton = new();
         private readonly Button keepLaterPreviewButton = new();
         private readonly Button continueButton = new();
+        private readonly Button periodPreviewButton = new() { Name = "previewCurrentImportForPeriod", AutoSize = true, Visible = false };
         private readonly Button cancelButton = new();
         private readonly Label analysisStatusLabel = new();
         private readonly ProgressBar analysisProgressBar = new();
@@ -27,11 +40,24 @@ namespace TimePilot.WinForms
             UiLanguage language,
             DataBackupRestorePlan plan,
             Func<IProgress<RestoreAnalysisProgress>, DataBackupDetailedComparison?>? detailedComparisonLoader = null,
-            Func<bool>? confirmReanalysis = null)
+            Func<bool>? confirmReanalysis = null,
+            Func<Form, Task>? prepareFrozen = null,
+            bool allowKeepLater = false, Func<Form, Task<RestoreAttemptOutcome>>? previewCurrentImport = null, bool allowCurrentImport = false,
+            Func<Form, Task<RestoreAttemptOutcome>>? restoreFromBackup = null,
+            Func<Form, Task<RestoreAttemptOutcome>>? restoreKeepLater = null,
+            Func<Form, Task<RestoreAttemptOutcome>>? previewCurrentImportForPeriod = null)
         {
             isEnglish = language == UiLanguage.English;
             this.language = language;
             this.plan = plan;
+            this.prepareFrozen = prepareFrozen;
+            this.previewCurrentImport = previewCurrentImport;
+            this.previewCurrentImportForPeriod = previewCurrentImportForPeriod;
+            this.restoreFromBackup = restoreFromBackup;
+            this.restoreKeepLater = restoreKeepLater;
+            this.allowKeepLater = allowKeepLater;
+            this.allowCurrentImport = allowCurrentImport && previewCurrentImport is not null;
+            if (allowKeepLater || this.allowCurrentImport) selectedMode = RestoreModeChoice.Cancel;
             this.detailedComparisonLoader = detailedComparisonLoader;
             this.confirmReanalysis = confirmReanalysis ?? (() => CenteredMessageDialog.Show(this,
                 isEnglish
@@ -54,7 +80,9 @@ namespace TimePilot.WinForms
             MinimizeBox = false;
             ShowIcon = false;
             ShowInTaskbar = false;
-            ClientSize = new Size(760, 670);
+            var showImportShortcut = previewCurrentImport is not null && !allowCurrentImport;
+            var hasPreviewAction = prepareFrozen is not null || showImportShortcut;
+            ClientSize = new Size(760, hasPreviewAction ? 710 : 670);
 
             var root = new TableLayoutPanel
             {
@@ -67,7 +95,7 @@ namespace TimePilot.WinForms
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 270));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 64));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, hasPreviewAction ? 104 : 64));
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
             var titleLabel = new Label
@@ -94,35 +122,33 @@ namespace TimePilot.WinForms
             modesPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 33.33F));
             modesPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 33.33F));
             modesPanel.Controls.Add(CreateModePanel(
-                isEnglish ? "Return completely to the backup state" : "백업 상태로 완전히 되돌리기",
+                UiText.Main.DataRestoreTitleFor(language),
                 isEnglish
-                    ? "The fastest restore method. Replace the current database and settings with this backup. Records, apps, categories, and settings changed after the backup can disappear from the current data."
-                    : "가장 빠른 복원 방식입니다. 현재 사용 기록 데이터베이스와 설정을 백업 파일의 내용으로 대체합니다. 백업 이후 쌓인 기록, 앱 정보, 분류, 설정 변경은 현재 데이터에서 사라질 수 있습니다.",
+                    ? "Replace the current database. Records, apps, and category changes made after the backup may be lost. If the backup includes settings, it also replaces your current settings."
+                    : "현재 데이터베이스를 백업으로 대체합니다. 백업 이후에 쌓인 기록과 앱·분류 변경은 사라질 수 있습니다. 백업에 설정이 있으면 현재 설정도 대체됩니다.",
                 enabled: true,
-                selected: true,
-                descriptionLabel: out _), 0, 0);
+                selected: selectedMode == RestoreModeChoice.FullReplace,
+                descriptionLabel: out _, mode: RestoreModeChoice.FullReplace), 0, 0);
             modesPanel.Controls.Add(CreateModePanel(
-                isEnglish ? "Return to backup state and keep later records" : "백업 상태로 되돌리되 이후 기록 유지",
+                isEnglish ? "Restore backup and keep records after the backup time" : "백업으로 복원하되 백업 생성 시각 이후 기록 유지",
                 BuildKeepLaterRecordsDescription(),
-                enabled: false,
+                enabled: allowKeepLater,
                 selected: false,
-                descriptionLabel: out var keepDescription), 0, 1);
+                descriptionLabel: out var keepDescription, mode: RestoreModeChoice.KeepLater), 0, 1);
             keepLaterDescriptionLabel = keepDescription;
             modesPanel.Controls.Add(CreateModePanel(
                 isEnglish ? "Import backup records into current data" : "현재 데이터에 백업 기록 가져오기",
                 BuildImportBackupRecordsDescription(),
-                enabled: false,
+                enabled: allowCurrentImport,
                 selected: false,
-                descriptionLabel: out var importDescription), 0, 2);
+                descriptionLabel: out var importDescription, mode: RestoreModeChoice.CurrentImport), 0, 2);
             importBackupDescriptionLabel = importDescription;
 
-            var warningLabel = new Label
-            {
-                AutoSize = false,
-                Dock = DockStyle.Fill,
-                Name = "fullRestoreWarning",
-                Text = UiText.Main.DataRestoreWarningFor(language)
-            };
+            restoreWarning.AutoSize = false;
+            restoreWarning.Dock = DockStyle.Fill;
+            restoreWarning.Name = "fullRestoreWarning";
+            restoreWarning.Text = selectedMode == RestoreModeChoice.Cancel
+                ? (isEnglish ? "Select a restore method." : "복원 방식을 선택하세요.") : UiText.Main.DataRestoreWarningFor(language);
 
             var buttonPanel = new FlowLayoutPanel
             {
@@ -133,10 +159,13 @@ namespace TimePilot.WinForms
             };
 
             continueButton.Name = "continueFullRestore";
-            continueButton.Text = isEnglish ? "Continue full restore" : "전체 복원 계속";
+            continueButton.Text = selectedMode == RestoreModeChoice.Cancel
+                ? (isEnglish ? "Continue" : "계속") : RestoreFromBackupButtonText;
+            continueButton.Enabled = selectedMode != RestoreModeChoice.Cancel;
             continueButton.AutoSize = true;
-            continueButton.DialogResult = DialogResult.OK;
-            continueButton.Click += (_, _) => Choice = RestoreModeChoice.FullReplace;
+            continueButton.Click += async (_, _) => await ContinueSelectedModeAsync();
+            periodPreviewButton.Text = isEnglish ? "Preview selected dates..." : "기간 지정 미리보기…";
+            periodPreviewButton.Click += async (_, _) => await PreviewCurrentImportForPeriodAsync();
 
             cancelButton.Text = isEnglish ? "Cancel" : "취소";
             cancelButton.Name = "cancelRestore";
@@ -162,24 +191,29 @@ namespace TimePilot.WinForms
 
             buttonPanel.Controls.Add(cancelButton);
             buttonPanel.Controls.Add(continueButton);
+            buttonPanel.Controls.Add(periodPreviewButton);
             buttonPanel.Controls.Add(detailedAnalysisButton);
             buttonPanel.Controls.Add(keepLaterPreviewButton);
+            if (allowKeepLater && detailedComparisonLoader is null)
+                detailedAnalysisButton.Visible = keepLaterPreviewButton.Visible = false;
 
-            AcceptButton = continueButton;
+            AcceptButton = prepareFrozen is null && !allowKeepLater && !allowCurrentImport ? continueButton : cancelButton;
+            if (prepareFrozen is not null || allowKeepLater || allowCurrentImport) Shown += (_, _) => cancelButton.Focus();
             CancelButton = cancelButton;
 
             root.Controls.Add(titleLabel, 0, 0);
             root.Controls.Add(planLabel, 0, 1);
             root.Controls.Add(modesPanel, 0, 2);
-            root.Controls.Add(warningLabel, 0, 3);
-            var analysisPanel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
+            root.Controls.Add(restoreWarning, 0, 3);
+            var analysisPanel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 };
             analysisPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             analysisPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
             analysisPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            analysisPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, hasPreviewAction ? 36 : 0));
             analysisStatusLabel.Name = "restoreAnalysisStatus";
             analysisStatusLabel.Dock = DockStyle.Fill;
-            analysisStatusLabel.Text = isEnglish ? "Select Detailed analysis to compare records. No data will be changed."
-                : "상세 분석을 누르면 기록을 비교합니다. 데이터는 변경하지 않습니다.";
+            analysisStatusLabel.Text = allowKeepLater && detailedComparisonLoader is null ? "" : isEnglish
+                ? "Select Detailed analysis to compare records. No data will be changed." : "상세 분석을 누르면 기록을 비교합니다. 데이터는 변경하지 않습니다.";
             analysisProgressBar.Name = "restoreAnalysisProgress";
             analysisProgressBar.Dock = DockStyle.Fill;
             analysisProgressBar.Style = ProgressBarStyle.Marquee;
@@ -187,6 +221,16 @@ namespace TimePilot.WinForms
             analysisProgressBar.Visible = false;
             analysisPanel.Controls.Add(analysisStatusLabel, 0, 0);
             analysisPanel.Controls.Add(analysisProgressBar, 0, 1);
+            if (hasPreviewAction)
+            {
+                var import = showImportShortcut;
+                frozenPreparationButton.Name = import ? "previewCurrentImport" : "prepareFrozenRestore";
+                frozenPreparationButton.Text = import ? (isEnglish ? "Preview backup record import..." : "백업 기록 가져오기 미리보기…")
+                    : (isEnglish ? "Capture snapshot for verification..." : "기록 일시 중지 후 검증용 스냅샷 확보...");
+                frozenPreparationButton.AutoSize = true;
+                frozenPreparationButton.Click += async (_, _) => { if (import) await PreviewCurrentImportAsync(); else await PrepareFrozenAsync(); };
+                analysisPanel.Controls.Add(frozenPreparationButton, 0, 2);
+            }
             root.Controls.Add(analysisPanel, 0, 4);
             root.Controls.Add(buttonPanel, 0, 5);
             Controls.Add(root);
@@ -199,7 +243,8 @@ namespace TimePilot.WinForms
             string description,
             bool enabled,
             bool selected,
-            out Label descriptionLabel)
+            out Label descriptionLabel,
+            RestoreModeChoice? mode = null)
         {
             var panel = new Panel
             {
@@ -217,6 +262,36 @@ namespace TimePilot.WinForms
                 Font = new Font(Font, FontStyle.Bold),
                 Location = new Point(8, 8)
             };
+            if (mode is { } value)
+            {
+                radioButton.Name = "restoreMode" + value;
+                modeButtons.Add(radioButton);
+                radioButton.CheckedChanged += (_, _) =>
+                {
+                    if (!radioButton.Checked) return;
+                    selectedMode = value;
+                    foreach (var other in modeButtons) if (other != radioButton) other.Checked = false;
+                    continueButton.Text = value switch
+                    {
+                        RestoreModeChoice.KeepLater => isEnglish ? "Analyze restore" : "복원 분석",
+                        RestoreModeChoice.CurrentImport => isEnglish ? "Open import preview" : "가져오기 미리보기",
+                        _ => RestoreFromBackupButtonText
+                    };
+                    restoreWarning.Text = value switch
+                    {
+                        RestoreModeChoice.KeepLater => isEnglish
+                            ? "Large backups may take time to analyze and apply. Recording pauses during analysis and review. Current settings are kept."
+                            : "기록이 많은 백업은 분석과 적용에 시간이 걸릴 수 있습니다. 분석·검토 중 기록을 일시 중지하며 현재 설정은 유지합니다.",
+                        RestoreModeChoice.CurrentImport => isEnglish
+                            ? "For large backups, review the dates you need first. Previewing does not change data; importing requires confirmation."
+                            : "기록이 많은 백업은 필요한 기간부터 지정해 검토하세요. 미리보기는 데이터를 바꾸지 않으며, 실제 가져오기는 별도로 확인합니다.",
+                        _ => UiText.Main.DataRestoreWarningFor(language)
+                    };
+                    continueButton.Enabled = !isAnalyzing && !isPreparingFrozen && !isConfirmingReanalysis;
+                    periodPreviewButton.Visible = value == RestoreModeChoice.CurrentImport && previewCurrentImportForPeriod is not null;
+                    periodPreviewButton.Enabled = continueButton.Enabled;
+                };
+            }
 
             descriptionLabel = new Label
             {
@@ -232,6 +307,8 @@ namespace TimePilot.WinForms
             return panel;
         }
 
+        private string RestoreFromBackupButtonText => isEnglish ? "Continue restore" : "복원 계속";
+
         private string BuildPlanText()
         {
             var backupCounts = plan.BackupCounts;
@@ -241,7 +318,7 @@ namespace TimePilot.WinForms
                     ? $"\nBackup created at: {value.ToLocalTime():yyyy-MM-dd HH:mm:ss}"
                     : "";
 
-                return $"This full-restore backup includes the usage database{(plan.HasSettings ? ", settings" : "")}{(plan.LogCount > 0 ? $", and {plan.LogCount} log file(s)" : "")}."
+                return $"This backup includes the usage database{(plan.HasSettings ? ", settings" : "")}{(plan.LogCount > 0 ? $", and {plan.LogCount} log file(s)" : "")}."
                     + createdAt
                     + $"\nBackup records: usage records {backupCounts.TotalUsageRecords:N0}, apps {backupCounts.Apps:N0}"
                     + BuildDetailedComparisonText();
@@ -252,7 +329,7 @@ namespace TimePilot.WinForms
                     ? $"\n백업 생성 시각: {value.ToLocalTime():yyyy-MM-dd HH:mm:ss}"
                     : "";
 
-                return $"이 전체 복원 백업에는 사용 기록 데이터베이스{(plan.HasSettings ? ", 설정" : "")}{(plan.LogCount > 0 ? $", 로그 {plan.LogCount}개" : "")}가 포함되어 있습니다."
+                return $"이 백업에는 사용 기록 데이터베이스{(plan.HasSettings ? ", 설정" : "")}{(plan.LogCount > 0 ? $", 로그 {plan.LogCount}개" : "")}가 포함되어 있습니다."
                     + createdAt
                     + $"\n백업 기록: 사용 기록 {backupCounts.TotalUsageRecords:N0}개, 앱 {backupCounts.Apps:N0}개"
                     + BuildDetailedComparisonText();
@@ -263,6 +340,7 @@ namespace TimePilot.WinForms
         {
             if (plan.DetailedComparison is not { } comparison)
             {
+                if (allowKeepLater && detailedComparisonLoader is null) return "";
                 if (detailedAnalysisAttempted)
                 {
                     return isEnglish
@@ -282,6 +360,9 @@ namespace TimePilot.WinForms
 
         private string BuildKeepLaterRecordsDescription()
         {
+            if (allowKeepLater) return isEnglish
+                ? "Use backup records before the backup creation time. Keep current records from that time onward, and keep current settings."
+                : "백업 생성 시각 전의 기록은 백업 내용으로 교체합니다. 그 시각부터의 현재 기록과 현재 설정은 유지합니다.";
             if (plan.DetailedComparison?.KeepLaterPreview is { } preview)
             {
                 if (preview.ReferenceAt is null)
@@ -305,6 +386,12 @@ namespace TimePilot.WinForms
 
         private string BuildImportBackupRecordsDescription()
         {
+            if (allowCurrentImport) return isEnglish
+                ? "Keep your current database and settings. Review which missing backup records can be added before applying."
+                : "현재 데이터베이스와 설정은 유지합니다. 백업에서 빠진 기록 중 추가할 수 있는 내용을 먼저 확인합니다.";
+            if (previewCurrentImport is not null) return isEnglish
+                ? "Preview which foreground records could be imported while keeping current data. Applying is not available."
+                : "현재 데이터를 유지하면서 가져올 수 있는 전경 앱 기록을 미리 봅니다. 실제 적용은 아직 지원하지 않습니다.";
             if (plan.DetailedComparison is not { } comparison)
             {
                 return isEnglish
@@ -320,9 +407,31 @@ namespace TimePilot.WinForms
         private async void OnDetailedAnalysisButtonClick(object? sender, EventArgs e)
             => await AnalyzeAsync();
 
+        internal async Task ContinueSelectedModeAsync()
+        {
+            if (IsDisposed || isAnalyzing || isPreparingFrozen || isConfirmingReanalysis || selectedMode == RestoreModeChoice.Cancel) return;
+            if (selectedMode == RestoreModeChoice.CurrentImport)
+            {
+                if (allowCurrentImport) await PreviewCurrentImportAsync();
+                return;
+            }
+
+            var mode = selectedMode;
+            var attempt = mode == RestoreModeChoice.FullReplace ? restoreFromBackup : restoreKeepLater;
+            if (attempt is not null && await RunChildModeAsync(attempt) != RestoreAttemptOutcome.Finished) return;
+            FinishMode(mode);
+        }
+
+        private void FinishMode(RestoreModeChoice mode)
+        {
+            if (IsDisposed) return;
+            Choice = mode;
+            DialogResult = DialogResult.OK;
+        }
+
         internal async Task AnalyzeAsync()
         {
-            if (detailedComparisonLoader is null || isAnalyzing || isConfirmingReanalysis)
+            if (detailedComparisonLoader is null || isAnalyzing || isPreparingFrozen || isConfirmingReanalysis)
                 return;
 
             if (plan.DetailedComparison is not null)
@@ -342,6 +451,7 @@ namespace TimePilot.WinForms
             cancelButton.Enabled = false;
             keepLaterPreviewButton.Enabled = false;
             detailedAnalysisButton.Enabled = false;
+            frozenPreparationButton.Enabled = false;
             detailedAnalysisButton.Text = isEnglish ? "Analyzing..." : "분석 중...";
             analysisProgressBar.Visible = true;
             analysisProgressBar.Style = ProgressBarStyle.Marquee;
@@ -386,9 +496,94 @@ namespace TimePilot.WinForms
                     analysisProgressBar.Visible = false;
                     detailedAnalysisButton.Text = AnalysisButtonText();
                     detailedAnalysisButton.Enabled = true;
-                    continueButton.Enabled = true;
+                    continueButton.Enabled = selectedMode != RestoreModeChoice.Cancel;
                     cancelButton.Enabled = true;
                     keepLaterPreviewButton.Enabled = plan.DetailedComparison?.KeepLaterPreview is not null;
+                    frozenPreparationButton.Enabled = true;
+                }
+            }
+        }
+
+        internal async Task PrepareFrozenAsync()
+        {
+            if (prepareFrozen is null || isAnalyzing || isPreparingFrozen || isConfirmingReanalysis) return;
+            isPreparingFrozen = true;
+            continueButton.Enabled = cancelButton.Enabled = detailedAnalysisButton.Enabled = keepLaterPreviewButton.Enabled = frozenPreparationButton.Enabled = false;
+            analysisProgressBar.Style = ProgressBarStyle.Marquee;
+            analysisProgressBar.Visible = true;
+            analysisStatusLabel.Text = isEnglish ? "Capturing and checking a separate snapshot. No restore will be applied."
+                : "별도 스냅샷 확보·점검 중입니다. 실제 복원은 적용하지 않습니다.";
+            try { await prepareFrozen(this); }
+            finally
+            {
+                isPreparingFrozen = false;
+                if (!IsDisposed)
+                {
+                    analysisProgressBar.Visible = false;
+                    // Recording may have advanced; old overlap analysis must not appear fresh.
+                    plan = plan with { DetailedComparison = null };
+                    detailedAnalysisAttempted = false;
+                    RefreshPlanText();
+                    detailedAnalysisButton.Text = AnalysisButtonText();
+                    detailedAnalysisButton.Enabled = detailedComparisonLoader is not null;
+                    continueButton.Enabled = selectedMode != RestoreModeChoice.Cancel;
+                    cancelButton.Enabled = frozenPreparationButton.Enabled = true;
+                    analysisStatusLabel.Text = isEnglish ? "Snapshot review closed. No restore was applied. Analyze again for current records."
+                        : "스냅샷 점검이 닫혔습니다. 복원은 적용하지 않았습니다. 현재 기록은 다시 분석하세요.";
+                }
+            }
+        }
+
+        internal async Task PreviewCurrentImportAsync()
+        {
+            if (previewCurrentImport is null) return;
+            var outcome = await RunChildModeAsync(previewCurrentImport, isEnglish
+                ? "Opening import preview. First analysis or refresh may take a while."
+                : "가져오기 미리보기를 여는 중입니다. 처음 또는 다시 분석할 때는 시간이 걸릴 수 있습니다.");
+            if (allowCurrentImport && outcome == RestoreAttemptOutcome.Finished) FinishMode(RestoreModeChoice.CurrentImport);
+        }
+
+        private async Task PreviewCurrentImportForPeriodAsync()
+        {
+            if (!allowCurrentImport || selectedMode != RestoreModeChoice.CurrentImport || previewCurrentImportForPeriod is null) return;
+            if (await RunChildModeAsync(previewCurrentImportForPeriod) == RestoreAttemptOutcome.Finished)
+                FinishMode(RestoreModeChoice.CurrentImport);
+        }
+
+        private async Task<RestoreAttemptOutcome> RunChildModeAsync(Func<Form, Task<RestoreAttemptOutcome>> attempt,
+            string? openingStatus = null)
+        {
+            if (IsDisposed || isAnalyzing || isPreparingFrozen || isConfirmingReanalysis) return RestoreAttemptOutcome.ReturnToModes;
+            isPreparingFrozen = true;
+            var canContinue = continueButton.Enabled;
+            var canChoosePeriod = periodPreviewButton.Enabled;
+            var canAnalyze = detailedAnalysisButton.Enabled;
+            var canPreview = keepLaterPreviewButton.Enabled;
+            var status = analysisStatusLabel.Text;
+            continueButton.Enabled = periodPreviewButton.Enabled = cancelButton.Enabled = detailedAnalysisButton.Enabled = keepLaterPreviewButton.Enabled = frozenPreparationButton.Enabled = false;
+            var panels = modeButtons.Select(button => button.Parent).OfType<Panel>()
+                .Select(panel => (Panel: panel, panel.Enabled)).ToArray();
+            foreach (var (panel, _) in panels) panel.Enabled = false;
+            if (openingStatus is not null)
+            {
+                analysisProgressBar.Style = ProgressBarStyle.Marquee;
+                analysisProgressBar.Visible = true;
+                analysisStatusLabel.Text = openingStatus;
+            }
+            try { return await attempt(this); }
+            finally
+            {
+                isPreparingFrozen = false;
+                if (!IsDisposed)
+                {
+                    analysisProgressBar.Visible = false;
+                    analysisStatusLabel.Text = status;
+                    continueButton.Enabled = canContinue;
+                    periodPreviewButton.Enabled = canChoosePeriod;
+                    detailedAnalysisButton.Enabled = canAnalyze;
+                    keepLaterPreviewButton.Enabled = canPreview;
+                    cancelButton.Enabled = frozenPreparationButton.Enabled = true;
+                    foreach (var (panel, enabled) in panels) panel.Enabled = enabled;
                 }
             }
         }
@@ -430,7 +625,7 @@ namespace TimePilot.WinForms
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
-            if (isAnalyzing && e.CloseReason is CloseReason.UserClosing or CloseReason.FormOwnerClosing) e.Cancel = true;
+            if ((isAnalyzing || isPreparingFrozen) && e.CloseReason is CloseReason.UserClosing or CloseReason.FormOwnerClosing) e.Cancel = true;
             base.OnFormClosing(e);
         }
 
@@ -447,6 +642,10 @@ namespace TimePilot.WinForms
     internal enum RestoreModeChoice
     {
         Cancel,
-        FullReplace
+        FullReplace,
+        KeepLater,
+        CurrentImport
     }
+
+    internal enum RestoreAttemptOutcome { Finished, ReturnToModes }
 }

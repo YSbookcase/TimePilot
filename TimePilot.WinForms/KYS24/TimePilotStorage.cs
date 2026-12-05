@@ -99,6 +99,7 @@ namespace TimePilot.WinForms.KYS24
                     ended_at TEXT NULL,
                     duration_ms INTEGER NULL,
                     last_observed_at TEXT NULL,
+                    end_unconfirmed INTEGER NOT NULL DEFAULT 0 CHECK(end_unconfirmed IN (0, 1)),
                     FOREIGN KEY (app_id) REFERENCES apps(id)
                 );
 
@@ -124,6 +125,7 @@ namespace TimePilot.WinForms.KYS24
                     tracking_scope INTEGER NULL,
                     has_main_window INTEGER NULL,
                     is_current_session_process INTEGER NULL,
+                    end_unconfirmed INTEGER NOT NULL DEFAULT 0 CHECK(end_unconfirmed IN (0, 1)),
                     FOREIGN KEY (app_id) REFERENCES apps(id)
                 );
 
@@ -134,6 +136,7 @@ namespace TimePilot.WinForms.KYS24
                     app_runtime_session_id INTEGER NULL,
                     system_booted_at TEXT NULL,
                     details TEXT NULL,
+                    imported INTEGER NOT NULL DEFAULT 0 CHECK(imported IN (0, 1, 2)),
                     FOREIGN KEY (app_runtime_session_id) REFERENCES app_runtime_sessions(id)
                 );
 
@@ -175,10 +178,12 @@ namespace TimePilot.WinForms.KYS24
             EnsureForegroundSessionColumns(connection);
             EnsureIdleSessionColumns(connection);
             EnsureProcessRuntimeSessionColumns(connection);
+            EnsureImportedSystemEventsColumn(connection);
             SeedAppObservationsFromApps(connection);
             RenameBuiltinAppCategoriesToCanonical(connection, now);
             SeedDefaultAppCategories(connection, now);
             MarkUnexpectedRuntimeSessions(now, systemBootedAt);
+            CloseInterruptedForegroundSessions(connection, now);
             MarkUnexpectedIdleSessions(now);
             MarkUnexpectedProcessRuntimeSessions(now);
         }
@@ -1032,7 +1037,8 @@ namespace TimePilot.WinForms.KYS24
                         "started_at",
                         "ended_at",
                         "duration_ms",
-                        "last_observed_at"
+                        "last_observed_at",
+                        "end_unconfirmed"
                     ]),
                 GetRawDataExportTable(
                     "idle_sessions",
@@ -1705,11 +1711,11 @@ namespace TimePilot.WinForms.KYS24
             using var command = connection.CreateCommand();
             command.CommandText = """
                 SELECT occurred_at,
-                       event_type
+                       event_type, imported, app_runtime_session_id
                 FROM system_events
                 WHERE occurred_at >= $lookbackStart
                   AND occurred_at < $periodEnd
-                ORDER BY occurred_at;
+                ORDER BY occurred_at, id;
                 """;
             command.Parameters.AddWithValue("$lookbackStart", FormatTimestamp(lookbackStart));
             command.Parameters.AddWithValue("$periodEnd", FormatTimestamp(periodEnd));
@@ -1717,11 +1723,34 @@ namespace TimePilot.WinForms.KYS24
             var ranges = new List<SystemTimelineRange>();
             DateTimeOffset? sleepStartedAt = null;
             DateTimeOffset? lockStartedAt = null;
+            var importedStarts = new Dictionary<(long Parent, bool Sleep), DateTimeOffset>();
             using var reader = command.ExecuteReader();
             while (reader.Read())
             {
                 var occurredAt = ParseTimestamp(reader.GetString(0));
                 var eventType = reader.GetString(1).ToLowerInvariant();
+                var importKind = reader.GetInt64(2);
+                if (importKind != 0)
+                {
+                    // Historical imports must not start, end or reset a live Windows state.
+                    if (importKind != 2 || reader.IsDBNull(3)) continue;
+                    var parent = reader.GetInt64(3);
+                    switch (eventType)
+                    {
+                        case "lock":
+                        case "suspend":
+                            importedStarts[(parent, eventType == "suspend")] = occurredAt;
+                            break;
+                        case "unlock":
+                        case "resume":
+                            var sleep = eventType == "resume";
+                            if (importedStarts.Remove((parent, sleep), out var start))
+                                AddSystemTimelineRange(ranges, start, occurredAt, periodStart, periodEnd,
+                                    sleep ? SystemTimelineRangeType.SleepEstimate : SystemTimelineRangeType.LockSession);
+                            break;
+                    }
+                    continue;
+                }
                 switch (eventType)
                 {
                     case "suspend":
@@ -2089,7 +2118,8 @@ namespace TimePilot.WinForms.KYS24
                 INNER JOIN apps a ON a.id = prs.app_id
                 LEFT JOIN app_categories c ON c.id = a.primary_category_id
                 WHERE prs.started_at < $dayEnd
-                  AND COALESCE(prs.ended_at, prs.last_observed_at, prs.started_at) > $dayStart;
+                  AND (COALESCE(prs.ended_at, prs.last_observed_at, prs.started_at) > $dayStart
+                    OR (prs.ended_at = prs.started_at AND prs.started_at >= $dayStart));
                 """;
             command.Parameters.AddWithValue("$dayStart", FormatTimestamp(dayStart));
             command.Parameters.AddWithValue("$dayEnd", FormatTimestamp(dayEnd));
@@ -2116,7 +2146,7 @@ namespace TimePilot.WinForms.KYS24
                 var effectiveStart = Max(startedAt, dayStart);
                 var effectiveEnd = Min(runtimeEnd, dayEnd);
                 var effectiveLastObservedAt = Min(Max(lastObservedAt, dayStart), dayEnd);
-                if (effectiveEnd <= effectiveStart && !hasRunningSession)
+                if (effectiveEnd <= effectiveStart && !hasRunningSession && endedAt != startedAt)
                     continue;
 
                 if (!totals.TryGetValue(appId, out var aggregation))
@@ -2193,11 +2223,13 @@ namespace TimePilot.WinForms.KYS24
                     ended_at,
                     last_observed_at,
                     has_main_window,
-                    is_current_session_process
+                    is_current_session_process,
+                    end_unconfirmed
                 FROM process_runtime_sessions
                 WHERE app_id = $appId
                   AND started_at < $dayEnd
-                  AND COALESCE(ended_at, last_observed_at, started_at) > $dayStart
+                  AND (COALESCE(ended_at, last_observed_at, started_at) > $dayStart
+                    OR (ended_at = started_at AND started_at >= $dayStart))
                 ORDER BY started_at DESC;
                 """;
             command.Parameters.AddWithValue("$appId", appId);
@@ -2215,7 +2247,7 @@ namespace TimePilot.WinForms.KYS24
                 var effectiveStart = Max(startedAt, dayStart);
                 var effectiveEnd = Min(observedEnd, dayEnd);
                 var durationMs = Math.Max(0, (long)(effectiveEnd - effectiveStart).TotalMilliseconds);
-                if (durationMs <= 0 && endedAt is not null)
+                if (durationMs <= 0 && endedAt is not null && endedAt != startedAt)
                     continue;
 
                 rows.Add(new ProcessRuntimeSegmentRow(
@@ -2224,7 +2256,8 @@ namespace TimePilot.WinForms.KYS24
                     durationMs,
                     processId,
                     !reader.IsDBNull(4) && reader.GetInt32(4) == 1,
-                    !reader.IsDBNull(5) && reader.GetInt32(5) == 1));
+                    !reader.IsDBNull(5) && reader.GetInt32(5) == 1,
+                    reader.GetInt32(6) == 1));
             }
 
             return rows;
@@ -2559,12 +2592,57 @@ namespace TimePilot.WinForms.KYS24
 
         private static void EnsureForegroundSessionColumns(SqliteConnection connection)
         {
+            EnsureForegroundEndUnconfirmedColumn(connection);
             if (!ColumnExists(connection, "foreground_sessions", "last_observed_at"))
             {
                 using var command = connection.CreateCommand();
                 command.CommandText = "ALTER TABLE foreground_sessions ADD COLUMN last_observed_at TEXT NULL;";
                 command.ExecuteNonQuery();
             }
+        }
+
+        internal static void EnsureForegroundEndUnconfirmedColumn(SqliteConnection connection, SqliteTransaction? transaction = null)
+        {
+            if (ColumnExists(connection, "foreground_sessions", "end_unconfirmed", transaction)) return;
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = "ALTER TABLE foreground_sessions ADD COLUMN end_unconfirmed INTEGER NOT NULL DEFAULT 0 CHECK(end_unconfirmed IN (0, 1));";
+            command.ExecuteNonQuery();
+        }
+
+        private static void CloseInterruptedForegroundSessions(SqliteConnection connection, DateTimeOffset now)
+        {
+            using var transaction = connection.BeginTransaction();
+            using var read = connection.CreateCommand();
+            read.Transaction = transaction;
+            read.CommandText = "SELECT id, started_at, last_observed_at FROM foreground_sessions WHERE ended_at IS NULL;";
+            var candidates = new List<(long Id, DateTimeOffset Start, DateTimeOffset Last)>();
+            using (var reader = read.ExecuteReader())
+            {
+                while (reader.Read())
+                {
+                    var invalid = false;
+                    var start = CurrentFirstForegroundPreview.Parse(reader, 1, ref invalid);
+                    var last = CurrentFirstForegroundPreview.Parse(reader, 2, ref invalid);
+                    if (!invalid && start is { } first && last is { } end && first <= end && end <= now)
+                        candidates.Add((reader.GetInt64(0), first, end));
+                }
+            }
+            using var update = connection.CreateCommand();
+            update.Transaction = transaction;
+            update.CommandText = """
+                UPDATE foreground_sessions SET ended_at=last_observed_at, duration_ms=$duration, end_unconfirmed=1
+                WHERE id=$id AND ended_at IS NULL;
+                """;
+            var duration = update.Parameters.Add("$duration", SqliteType.Integer);
+            var id = update.Parameters.Add("$id", SqliteType.Integer);
+            foreach (var row in candidates)
+            {
+                id.Value = row.Id;
+                duration.Value = CurrentFirstForegroundPreview.ElapsedMs(row.Start, row.Last);
+                update.ExecuteNonQuery();
+            }
+            transaction.Commit();
         }
 
         private static void EnsureIdleSessionColumns(SqliteConnection connection)
@@ -2577,6 +2655,25 @@ namespace TimePilot.WinForms.KYS24
             AddColumnIfMissing(connection, "process_runtime_sessions", "tracking_scope", "INTEGER NULL");
             AddColumnIfMissing(connection, "process_runtime_sessions", "has_main_window", "INTEGER NULL");
             AddColumnIfMissing(connection, "process_runtime_sessions", "is_current_session_process", "INTEGER NULL");
+            EnsureProcessEndUnconfirmedColumn(connection);
+        }
+
+        internal static void EnsureProcessEndUnconfirmedColumn(SqliteConnection connection, SqliteTransaction? transaction = null)
+        {
+            if (ColumnExists(connection, "process_runtime_sessions", "end_unconfirmed", transaction)) return;
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = "ALTER TABLE process_runtime_sessions ADD COLUMN end_unconfirmed INTEGER NOT NULL DEFAULT 0 CHECK(end_unconfirmed IN (0, 1));";
+            command.ExecuteNonQuery();
+        }
+
+        internal static void EnsureImportedSystemEventsColumn(SqliteConnection connection, SqliteTransaction? transaction = null)
+        {
+            if (ColumnExists(connection, "system_events", "imported", transaction)) return;
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = "ALTER TABLE system_events ADD COLUMN imported INTEGER NOT NULL DEFAULT 0 CHECK(imported IN (0, 1, 2));";
+            command.ExecuteNonQuery();
         }
 
         private static void AddColumnIfMissing(
@@ -2593,9 +2690,10 @@ namespace TimePilot.WinForms.KYS24
             command.ExecuteNonQuery();
         }
 
-        private static bool ColumnExists(SqliteConnection connection, string tableName, string columnName)
+        internal static bool ColumnExists(SqliteConnection connection, string tableName, string columnName, SqliteTransaction? transaction = null)
         {
             using var command = connection.CreateCommand();
+            command.Transaction = transaction;
             command.CommandText = $"PRAGMA table_info({tableName});";
 
             using var reader = command.ExecuteReader();

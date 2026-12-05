@@ -1,3 +1,5 @@
+using Microsoft.Data.Sqlite;
+
 namespace TimePilot.WinForms.KYS24
 {
     internal sealed record DevelopmentDataOptions(string DataDirectory)
@@ -53,7 +55,28 @@ namespace TimePilot.WinForms.KYS24
             var backupPath = Path.Combine(backupDirectory,
                 $"ActiveLogbook-before-development-{now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.zip");
             // Reuse SQLite snapshot backup and archive verification before the app can write data.
-            new DataBackupService(fullPath).CreateBackup(backupPath, now);
+            var backup = new DataBackupService(fullPath);
+            try
+            {
+                backup.CreateBackup(backupPath, now);
+            }
+            catch (SqliteException ex) when (ex.SqliteExtendedErrorCode == 776) // SQLITE_READONLY_ROLLBACK
+            {
+                // The startup mutex is held by Program. Let SQLite recover its own journal; never delete it manually.
+                using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+                {
+                    DataSource = Path.Combine(fullPath, "timepilot.db"),
+                    Mode = SqliteOpenMode.ReadWrite,
+                    Pooling = false
+                }.ToString()))
+                {
+                    connection.Open();
+                    using var command = connection.CreateCommand();
+                    command.CommandText = "SELECT count(*) FROM sqlite_schema;";
+                    command.ExecuteScalar();
+                }
+                backup.CreateBackup(backupPath, now);
+            }
             return new DevelopmentDataPreparation(fullPath, backupPath);
         }
     }

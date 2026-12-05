@@ -97,6 +97,7 @@ namespace TimePilot.WinForms
         private volatile bool isProcessRuntimeSampleRunning;
         private bool isUsageDataClearRunning;
         private bool isExportRunning;
+        private bool isRestorePreparationRunning;
         private bool isViewRefreshWaitCursorActive;
         private string statusText = string.Empty;
         private string? exportStatusText;

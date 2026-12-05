@@ -47,7 +47,10 @@ namespace TimePilot.WinForms.KYS24
         public IReadOnlyList<string> CreateBackup(
             string zipFilePath,
             DateTimeOffset createdAt,
-            IProgress<DataBackupProgressStage>? progress = null)
+            IProgress<DataBackupProgressStage>? progress = null,
+            bool overwrite = true,
+            bool includeLogs = true,
+            bool requireDatabase = false)
         {
             progress?.Report(DataBackupProgressStage.Preparing);
             var directory = Path.GetDirectoryName(zipFilePath);
@@ -70,11 +73,13 @@ namespace TimePilot.WinForms.KYS24
                     entries.Add(ReadmeEntryName);
 
                     AddDatabaseIfExists(archive, entries, progress);
+                    if (requireDatabase && !entries.Contains(DatabaseEntryName))
+                        throw new IOException("The database could not be included in the backup.");
                     progress?.Report(DataBackupProgressStage.CompressingFiles);
                     AddFileIfExists(archive, _settingsPath, SettingsEntryName, entries);
 
                     var logsDirectory = Path.Combine(_dataDirectory, LogsDirectoryName);
-                    if (Directory.Exists(logsDirectory))
+                    if (includeLogs && Directory.Exists(logsDirectory))
                     {
                         foreach (var logFile in Directory.EnumerateFiles(logsDirectory))
                         {
@@ -87,7 +92,7 @@ namespace TimePilot.WinForms.KYS24
                 progress?.Report(DataBackupProgressStage.VerifyingBackup);
                 _ = InspectBackup(tempFilePath);
                 progress?.Report(DataBackupProgressStage.Finalizing);
-                File.Move(tempFilePath, zipFilePath, overwrite: true);
+                File.Move(tempFilePath, zipFilePath, overwrite);
             }
             finally
             {
@@ -404,7 +409,7 @@ namespace TimePilot.WinForms.KYS24
             }
         }
 
-        private static void CreateDatabaseSnapshot(string sourcePath, string destinationPath)
+        internal static void CreateDatabaseSnapshot(string sourcePath, string destinationPath)
         {
             using var source = OpenReadOnlyConnection(sourcePath);
             using var destination = new SqliteConnection(new SqliteConnectionStringBuilder
@@ -643,7 +648,7 @@ namespace TimePilot.WinForms.KYS24
             });
         }
 
-        private static DateTimeOffset? ReadMetadataCreatedAt(ZipArchive archive)
+        internal static DateTimeOffset? ReadMetadataCreatedAt(ZipArchive archive)
         {
             var entry = archive.GetEntry(MetadataEntryName);
             if (entry is null)

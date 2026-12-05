@@ -96,6 +96,68 @@ namespace TimePilot.Tests
         }
 
         [Fact]
+        public void Prepare_RecoversInterruptedSqliteTransactionBeforeTakingSafetyBackup()
+        {
+            WithData((data, backups) =>
+            {
+                var target = Path.Combine(data, "timepilot.db");
+                var inflight = Path.Combine(data, "inflight.db");
+                File.Copy(target, inflight);
+                using (var writer = Open(inflight, SqliteOpenMode.ReadWrite))
+                {
+                    using var command = writer.CreateCommand();
+                    command.CommandText = """
+                        PRAGMA journal_mode=DELETE;
+                        PRAGMA synchronous=FULL;
+                        PRAGMA cache_size=8;
+                        CREATE TABLE recovery_test(id INTEGER PRIMARY KEY, payload TEXT NOT NULL);
+                        WITH RECURSIVE rows(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM rows WHERE n<128)
+                        INSERT INTO recovery_test SELECT n, printf('%03000d',0) FROM rows;
+                        BEGIN IMMEDIATE;
+                        UPDATE recovery_test SET payload=replace(payload,'0','1');
+                        """;
+                    command.ExecuteNonQuery();
+                    // Freeze the synthetic writer's on-disk state while its uncommitted pages are spilled.
+                    CopyWhileOpen(inflight, target);
+                    CopyWhileOpen(inflight + "-journal", target + "-journal");
+                    command.CommandText = "ROLLBACK;";
+                    command.ExecuteNonQuery();
+                }
+
+                using (var readOnly = Open(target, SqliteOpenMode.ReadOnly))
+                using (var query = readOnly.CreateCommand())
+                {
+                    query.CommandText = "SELECT count(*) FROM recovery_test;";
+                    Assert.Equal(776, Assert.Throws<SqliteException>(() => query.ExecuteScalar()).SqliteExtendedErrorCode);
+                }
+
+                var result = DevelopmentDataSession.Prepare(data, backups);
+                Assert.False(File.Exists(target + "-journal"));
+                var snapshot = Path.Combine(data, "verified.db");
+                using (var archive = ZipFile.OpenRead(result.SafetyBackupPath))
+                    archive.GetEntry("timepilot.db")!.ExtractToFile(snapshot);
+                using var verified = Open(snapshot, SqliteOpenMode.ReadOnly);
+                using var verify = verified.CreateCommand();
+                verify.CommandText = "SELECT count(*) FROM recovery_test WHERE payload LIKE '0%';";
+                Assert.Equal(128L, verify.ExecuteScalar());
+            });
+        }
+
+        private static SqliteConnection Open(string path, SqliteOpenMode mode)
+        {
+            var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Mode = mode, Pooling = false }.ToString());
+            connection.Open();
+            return connection;
+        }
+
+        private static void CopyWhileOpen(string source, string target)
+        {
+            using var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var output = File.Create(target);
+            input.CopyTo(output);
+        }
+
+        [Fact]
         public void Prepare_MissingFolderDoesNotCreateDataOrFallback()
         {
             var missing = Path.Combine(Path.GetTempPath(), $"TimePilotMissing-{Guid.NewGuid():N}");

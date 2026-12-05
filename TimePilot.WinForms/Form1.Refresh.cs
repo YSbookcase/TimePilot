@@ -108,7 +108,7 @@ namespace TimePilot.WinForms
 
         private async Task RefreshViewsAsync(DateTimeOffset observedAt)
         {
-            if (storage is null)
+            if (storage is null || isRestorePreparationRunning)
                 return;
 
             if (isViewRefreshRunning)

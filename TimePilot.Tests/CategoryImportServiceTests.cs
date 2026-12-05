@@ -214,10 +214,26 @@ internal sealed class CategoryImportFixture : IDisposable
     public TimePilotStorage Source { get; }
     public TimePilotStorage Target { get; }
 
-    public CategoryImportFixture()
+    public CategoryImportFixture(bool legacyApps = false)
     {
         Source = new(SourceDb);
         Target = new(TargetDb);
+        if (legacyApps)
+        {
+            foreach (var database in new[] { SourceDb, TargetDb })
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(database)!);
+                Execute(database, """
+                    CREATE TABLE apps (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        process_name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                        display_name TEXT NOT NULL,
+                        first_seen_at TEXT NOT NULL,
+                        last_seen_at TEXT NOT NULL
+                    );
+                    """);
+            }
+        }
         Source.Initialize(Now, Now.AddHours(-1));
         Target.Initialize(Now, Now.AddHours(-1));
         File.WriteAllText(Settings, "{\"UiLanguage\":1}");
