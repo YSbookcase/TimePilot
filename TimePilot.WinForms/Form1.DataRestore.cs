@@ -18,18 +18,21 @@ namespace TimePilot.WinForms
             if (dialog.ShowDialog(this) != DialogResult.OK)
                 return;
 
+            var backupZip = dialog.FileName;
             var service = new DataBackupService();
             DataBackupRestorePlan plan;
             try
             {
                 SetExportRunning(true, UiText.Main.DataRestoreAnalyzingBackup);
-                await AllowUiToRenderAsync();
-                var selectedBackupPath = dialog.FileName;
-                plan = await Task.Run(() => service.InspectBackup(selectedBackupPath));
+                using var progress = new OperationProgressForm(UiText.Main.DataRestoreTitle, UiText.Main.DataRestoreAnalyzingBackup);
+                progress.ShowCentered(this);
+                plan = await Task.Run(() => service.InspectBackup(backupZip));
+                if (IsDisposed || isClosing) return;
                 SetExportRunning(false, null);
             }
             catch (Exception ex)
             {
+                if (IsDisposed || isClosing) return;
                 SetExportRunning(
                     false,
                     DataOperationStatusFormatter.BuildFailedStatus(UiText.Main.DataRestoreTitle));
@@ -43,35 +46,53 @@ namespace TimePilot.WinForms
                 return;
             }
 
-            RestoreModeChoice choice;
             var previewState = new ForegroundPreviewViewState(false, 0);
-            using (var session = new CurrentFirstForegroundPreviewSession(dialog.FileName, AppDataPaths.DatabasePath, AppDataPaths.SettingsPath))
-            using (var restoreModeChoiceForm = new RestoreModeChoiceForm(settings.UiLanguage, plan, allowKeepLater: true,
-                previewCurrentImport: async owner => { previewState = await PreviewCurrentForegroundImportAsync(owner, session, previewState); }))
+            var allowCurrentImport = IsForegroundImportSandbox;
+            using var session = new CurrentFirstForegroundPreviewSession(backupZip, AppDataPaths.DatabasePath, AppDataPaths.SettingsPath,
+                includeIdle: allowCurrentImport, includeProcess: allowCurrentImport, includeRecorder: allowCurrentImport);
+            if (isClosing || IsDisposed || storage is null) return;
+            using var restoreModeChoiceForm = new RestoreModeChoiceForm(settings.UiLanguage, plan, allowKeepLater: true,
+                previewCurrentImport: owner => OpenImportPreviewAsync(owner), allowCurrentImport: allowCurrentImport,
+                restoreFromBackup: owner => RestoreFromBackupAsync(owner, service, backupZip),
+                restoreKeepLater: owner => ApplyKeepLaterRestoreAsync(owner, backupZip),
+                previewCurrentImportForPeriod: allowCurrentImport ? OpenPeriodPreviewAsync : null)
             {
-                restoreModeChoiceForm.Icon = Icon;
-                if (restoreModeChoiceForm.ShowDialog(this) != DialogResult.OK) return;
-                choice = restoreModeChoiceForm.Choice;
-            }
-            if (choice == RestoreModeChoice.KeepLater)
-            {
-                await ApplyKeepLaterRestoreAsync(dialog.FileName);
-                return;
-            }
-            if (choice != RestoreModeChoice.FullReplace) return;
+                Icon = Icon
+            };
+            restoreModeChoiceForm.ShowDialog(this);
 
+            async Task<RestoreAttemptOutcome> OpenImportPreviewAsync(Form owner, BackupImportPeriod? initialPeriod = null)
+            {
+                var result = await PreviewCurrentForegroundImportAsync(owner, session, previewState, allowCurrentImport, initialPeriod);
+                previewState = result.ViewState;
+                return result.Outcome;
+            }
+
+            Task<RestoreAttemptOutcome> OpenPeriodPreviewAsync(Form owner)
+            {
+                var period = SummaryPeriodRangeForm.PickBackupImportPeriod(owner, settings.UiLanguage == UiLanguage.English,
+                    plan.CreatedAt?.LocalDateTime.Date ?? DateTime.Today, session.Cached?.Preview.Binding?.Period);
+                return period is null ? Task.FromResult(RestoreAttemptOutcome.ReturnToModes) : OpenImportPreviewAsync(owner, period);
+            }
+        }
+
+        private async Task<RestoreAttemptOutcome> RestoreFromBackupAsync(Form owner, DataBackupService service, string backupZip)
+        {
+            if (isClosing || IsDisposed || storage is null) return RestoreAttemptOutcome.Finished;
             using var safetyBackupChoiceForm =
                 new RestoreSafetyBackupChoiceForm(settings.UiLanguage);
             safetyBackupChoiceForm.Icon = Icon;
-            if (safetyBackupChoiceForm.ShowDialog(this) != DialogResult.OK
+            if (safetyBackupChoiceForm.ShowDialog(owner) != DialogResult.OK
                 || safetyBackupChoiceForm.Choice == RestoreSafetyBackupChoice.Cancel)
-                return;
+                return RestoreAttemptOutcome.ReturnToModes;
+            if (isClosing || IsDisposed || storage is null) return RestoreAttemptOutcome.Finished;
+            if (IsRestoreBlockedByOtherWork(owner, UiText.Main.DataRestoreTitle)) return RestoreAttemptOutcome.ReturnToModes;
 
             var now = DateTimeOffset.UtcNow;
             string? safetyBackupPath = null;
             using var progressForm = new RestoreProgressForm(settings.UiLanguage, totalSteps: 5);
             progressForm.Icon = Icon;
-            progressForm.ShowCentered(this);
+            progressForm.ShowCentered(owner);
             try
             {
                 SetExportRunning(true, UiText.Main.DataRestorePreparing);
@@ -104,8 +125,7 @@ namespace TimePilot.WinForms
                 SetExportRunning(true, UiText.Main.DataRestoreApplyingBackup);
                 progressForm.SetStep(3, UiText.Main.DataRestoreApplyingBackup);
                 await AllowUiToRenderAsync();
-                var fileName = dialog.FileName;
-                var result = await Task.Run(() => service.RestoreBackup(fileName));
+                var result = await Task.Run(() => service.RestoreBackup(backupZip));
 
                 SetExportRunning(true, UiText.Main.DataRestoreRestartingSession);
                 progressForm.SetStep(4, UiText.Main.DataRestoreRestartingSession);
@@ -140,6 +160,7 @@ namespace TimePilot.WinForms
                 if (!isClosing && storage is not null)
                     sampleTimer.Start();
             }
+            return RestoreAttemptOutcome.Finished;
         }
 
         private static Task AllowUiToRenderAsync()
@@ -148,32 +169,106 @@ namespace TimePilot.WinForms
             return Task.Delay(50);
         }
 
-        private async Task<ForegroundPreviewViewState> PreviewCurrentForegroundImportAsync(Form owner,
-            CurrentFirstForegroundPreviewSession session, ForegroundPreviewViewState viewState)
+        private static bool IsForegroundImportSandbox => AppDataPaths.IsDevelopmentDataDirectory
+            && Environment.GetEnvironmentVariable("TIMEPILOT_ENABLE_FOREGROUND_IMPORT_TEST") == "1";
+
+        private bool IsRestoreBlockedByOtherWork(Form owner, string title)
+        {
+            if (!isExportRunning && !isAutomaticBackupRunning) return false;
+            CenteredMessageDialog.Show(owner, settings.UiLanguage == UiLanguage.English
+                ? "Another data operation is still running. Try again when it finishes."
+                : "다른 데이터 작업이 진행 중입니다. 작업이 끝난 뒤 다시 시도해 주세요.", title,
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return true;
+        }
+
+        private async Task<(ForegroundPreviewViewState ViewState, RestoreAttemptOutcome Outcome)> PreviewCurrentForegroundImportAsync(Form owner,
+            CurrentFirstForegroundPreviewSession session, ForegroundPreviewViewState viewState, bool allowCurrentImport,
+            BackupImportPeriod? initialPeriod)
         {
             var language = settings.UiLanguage;
             var english = language == UiLanguage.English;
             try
             {
                 SetExportRunning(true, english ? "Opening backup record import preview..." : "백업 기록 가져오기 미리보기 여는 중…");
-                var evidence = session.Cached ?? await Task.Run(() => session.Analyze());
+                async Task<CapturedForegroundPreview> AnalyzeWithProgressAsync(BackupImportPeriod? period, bool refresh)
+                {
+                    using var progress = new OperationProgressForm(english ? "Backup record import preview" : "백업 기록 가져오기 미리보기",
+                        english ? "Analyzing backup records..." : "백업 기록을 분석 중입니다…");
+                    progress.ShowCentered(owner);
+                    return await Task.Run(() => session.AnalyzePeriod(period, refresh));
+                }
+                var evidence = initialPeriod is null ? await Task.Run(() => session.Analyze())
+                    : await AnalyzeWithProgressAsync(initialPeriod, refresh: false);
                 var destinationPolicy = AppDataPaths.IsDevelopmentDataDirectory ? BackupRemovalPreparation.ForCurrentApp() : null;
+                var applyDatabase = allowCurrentImport ? AppDataPaths.DatabasePath : null;
+                var safetyBackupDirectory = applyDatabase is null ? null : Path.Combine(AppDataPaths.BackupDirectory, "before-import");
                 while (!owner.IsDisposed && !isClosing)
                 {
-                    var shown = evidence;
-                    using var form = new CurrentFirstForegroundPreviewForm(shown.Preview, english, destinationPolicy is null ? null
-                        : (policy, folder) => Task.Run(() => CurrentFirstForegroundTestOutput.Create(shown.Capture, folder, shown.Preview, policy, destinationPolicy)),
-                        viewState, allowRefresh: true);
+                    using var form = new CurrentFirstForegroundPreviewForm(evidence.Preview, english, destinationPolicy is null ? null
+                        : (policy, folder) => Task.Run(() => CurrentFirstForegroundTestOutput.Create(evidence.Capture, folder, evidence.Preview, policy, destinationPolicy)),
+                        viewState, reanalyze: async period =>
+                        {
+                            evidence = await Task.Run(() => session.AnalyzePeriod(period, refresh: true));
+                            return evidence.Preview;
+                        }, applyDatabase: applyDatabase, safetyBackupDirectory: safetyBackupDirectory);
                     var action = form.ShowDialog(owner);
                     viewState = form.ViewState;
-                    if (action != DialogResult.Retry || owner.IsDisposed || isClosing) break;
-                    try { evidence = await Task.Run(() => session.Analyze(refresh: true)); }
+                    if (owner.IsDisposed || isClosing) break;
+                    if (action == DialogResult.OK && applyDatabase is not null)
+                    {
+                        var title = english ? "Import backup records" : "백업 기록 가져오기";
+                        ForegroundLiveImportResult imported;
+                        try
+                        {
+                            imported = await ApplyCurrentForegroundImportAsync(owner, evidence, form.Policy, applyDatabase, title, english,
+                                viewState.CreateSafetyBackup ? safetyBackupDirectory : null);
+                        }
+                        catch (ForegroundImportBackupException ex)
+                        {
+                            if (!owner.IsDisposed && !isClosing)
+                            {
+                                var detail = ex.BackupPath is { } zip
+                                    ? (english ? "Import failed. The safety backup was kept:\r\n" : "가져오기에 실패했습니다. 안전 백업은 남아 있습니다.\r\n") + zip
+                                    : english ? "The safety backup failed. No records were added."
+                                        : "안전 백업을 만들지 못해 가져오기를 중단했습니다. 아무 기록도 추가하지 않았습니다.";
+                                CenteredMessageDialog.Show(owner, detail + "\r\n\r\n" + ex.Message, title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                            }
+                            continue;
+                        }
+                        catch (Exception ex)
+                        {
+                            if (!owner.IsDisposed && !isClosing)
+                                CenteredMessageDialog.Show(owner, (english ? "Import could not be applied.\r\n"
+                                    : "가져오기를 적용하지 못했습니다.\r\n") + ex.Message, title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                            continue;
+                        }
+                        if (owner.IsDisposed || isClosing) break;
+                        if (!imported.ReviewRequired)
+                        {
+                            session.Dispose();
+                            var detail = english
+                                ? $"Import complete.\r\nForeground: {imported.AddedIntervals:N0}\r\nIdle: {imported.AddedIdle:N0}\r\nProcess runtime: {imported.AddedProcess:N0}\r\nActiveLogbook runtime: {imported.AddedRecorder:N0}\r\nWindows events: {imported.AddedEvents:N0}"
+                                : $"가져오기를 완료했습니다.\r\n추가된 전경 앱 기록: {imported.AddedIntervals:N0}개\r\n추가된 유휴 기록: {imported.AddedIdle:N0}개\r\n추가된 프로세스 실행 기록: {imported.AddedProcess:N0}개\r\n추가된 ActiveLogbook 실행 기록: {imported.AddedRecorder:N0}개\r\n추가된 Windows 이벤트: {imported.AddedEvents:N0}개";
+                            if (imported.SafetyBackupPath is { } zip)
+                                detail += (english ? "\r\n\r\nSafety backup:\r\n" : "\r\n\r\n안전 백업:\r\n") + zip;
+                            CenteredMessageDialog.Show(owner, detail, title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                            return (viewState, RestoreAttemptOutcome.Finished);
+                        }
+                        CenteredMessageDialog.Show(owner, english ? "The import plan changed. Nothing was added. Review the updated preview."
+                            : "가져오기 계획이 달라졌습니다. 아무 기록도 추가하지 않았습니다. 새 미리보기를 확인해 주세요.",
+                            title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    }
+                    else break;
+                    try { evidence = await AnalyzeWithProgressAsync(evidence.Preview.Binding?.Period, refresh: true); }
                     catch (Exception ex)
                     {
                         if (!owner.IsDisposed && !isClosing)
-                            CenteredMessageDialog.Show(owner, (english ? "Reanalysis failed. The previous preview is still available.\r\n"
-                                : "다시 분석하지 못했습니다. 이전 미리보기는 그대로 볼 수 있습니다.\r\n") + ex.Message,
+                            CenteredMessageDialog.Show(owner, (english ? "Reanalysis failed. Reopen the preview to try again.\r\n"
+                                : "다시 분석하지 못했습니다. 미리보기를 다시 열어 주세요.\r\n") + ex.Message,
                                 english ? "Backup record import preview" : "백업 기록 가져오기 미리보기", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        session.Dispose();
+                        break;
                     }
                 }
             }
@@ -184,7 +279,54 @@ namespace TimePilot.WinForms
                         english ? "Backup record import preview" : "백업 기록 가져오기 미리보기", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
             finally { if (!IsDisposed) SetExportRunning(false, null); }
-            return viewState;
+            return (viewState, RestoreAttemptOutcome.ReturnToModes);
+        }
+
+        private async Task<ForegroundLiveImportResult> ApplyCurrentForegroundImportAsync(Form owner, CapturedForegroundPreview approved,
+            ForegroundOverlapPolicy policy, string database, string title, bool english, string? safetyBackupDirectory)
+        {
+            if (storage is null || isClosing)
+                throw new InvalidOperationException(english ? "The current database is not available." : "현재 데이터베이스를 사용할 수 없습니다.");
+            if (isAutomaticBackupRunning)
+                throw new InvalidOperationException(english ? "Automatic backup is running. Try again when it finishes."
+                    : "자동 백업이 진행 중입니다. 백업이 끝난 뒤 다시 시도해 주세요.");
+            var resume = sampleTimer.Enabled;
+            isRestorePreparationRunning = true;
+            sampleTimer.Stop();
+            ForegroundLiveImportResult result;
+            try
+            {
+                using var progress = new OperationProgressForm(title,
+                    english ? "Rechecking and adding missing records..." : "다시 확인하고 빠진 기록을 추가하는 중…");
+                progress.ShowCentered(owner);
+                var deadline = DateTimeOffset.UtcNow.AddSeconds(10);
+                while (isProcessRuntimeSampleRunning || isViewRefreshRunning)
+                {
+                    if (DateTimeOffset.UtcNow > deadline)
+                        throw new TimeoutException(english ? "Background activity is still busy. Try again shortly." : "백그라운드 작업이 아직 진행 중입니다. 잠시 후 다시 시도해 주세요.");
+                    await Task.Delay(50);
+                }
+                var backupProgress = safetyBackupDirectory is null ? null : new Progress<DataBackupProgressStage>(stage =>
+                {
+                    if (!progress.IsDisposed)
+                        progress.SetStatus(DataOperationStatusFormatter.BuildBackupProgressStatus(stage,
+                            english ? UiLanguage.English : UiLanguage.Korean));
+                });
+                result = await Task.Run(() => CurrentFirstForegroundLiveImport.Apply(approved.Capture.BackupSnapshot,
+                    database, approved.Preview, policy, safetyBackupDirectory, backupProgress));
+            }
+            finally
+            {
+                isRestorePreparationRunning = false;
+                if (resume && storage is not null && !isClosing && !IsDisposed) sampleTimer.Start();
+            }
+            if ((result.AddedIntervals > 0 || result.AddedIdle > 0 || result.AddedProcess > 0 || result.AddedRecorder > 0)
+                && !IsDisposed && !isClosing)
+            {
+                viewRefreshGeneration.Invalidate();
+                viewRefreshCache.InvalidateCategoryDependentViews();
+            }
+            return result;
         }
 
         private static string CreatePreRestoreSafetyBackup(

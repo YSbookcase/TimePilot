@@ -38,6 +38,8 @@ namespace TimePilot.WinForms.KYS24
             public static string FileMenu => current.Main.FileMenu;
             public static string DataRestoreWarningFor(UiLanguage language) =>
                 (language == UiLanguage.English ? English : Korean).Main.DataRestoreWarning;
+            public static string DataRestoreTitleFor(UiLanguage language) =>
+                (language == UiLanguage.English ? English : Korean).Main.DataRestoreTitle;
             public static string ExportCsv => current.Main.ExportCsv;
             public static string ExportRawData => current.Main.ExportRawData;
             public static string CreateDataBackup => current.Main.CreateDataBackup;
@@ -458,7 +460,7 @@ namespace TimePilot.WinForms.KYS24
                         ExportCsv: "CSV 내보내기...",
                         ExportRawData: "원본 데이터 전체 내보내기...",
                         CreateDataBackup: "백업 만들기...",
-                        RestoreDataBackup: "백업으로 전체 복원...",
+                        RestoreDataBackup: "백업으로 복원...",
                         Exit: "종료",
                         SettingsMenu: "설정",
                         Preferences: "환경 설정...",
@@ -609,9 +611,9 @@ namespace TimePilot.WinForms.KYS24
                         RawDataExportTitle: "원본 데이터 전체 내보내기",
                         RawDataExportWarning: "외부 분석 도구나 저장 데이터 진단을 위해 전체 기간의 내부 테이블 CSV를 ZIP으로 내보냅니다. 복원용 백업이 아니며, 복원하려면 '백업 만들기'를 사용하세요.\n\n앱 이름, 프로세스 이름, 실행 경로, 사용 시간, 실행 기록이 포함될 수 있습니다. 공유와 외부 보관에 주의하세요. 계속할까요?",
                         DataBackupTitle: "ActiveLogbook 백업",
-                        DataRestoreTitle: "ActiveLogbook 전체 복원",
+                        DataRestoreTitle: "백업으로 복원",
                         DataBackupWarning: "백업 파일에는 사용 기록 데이터베이스와 설정이 포함됩니다. 개인 사용 기록이 들어 있으므로 보관과 공유에 주의하세요.\n\n백업을 만들까요?",
-                        DataRestoreWarning: "현재 지원되는 방식은 전체 대체 복원입니다. 복원을 계속하면 현재 사용 기록 데이터베이스와 설정이 백업 파일의 내용으로 대체됩니다.\n\n복원 전에 현재 데이터를 안전 백업으로 저장할지 선택할 수 있습니다. 복원 후 ActiveLogbook은 현재 세션을 다시 시작합니다.",
+                        DataRestoreWarning: "현재 사용 기록을 백업 내용으로 대체하며, 백업 이후 기록은 사라질 수 있습니다. 백업에 설정이 있으면 현재 설정도 대체됩니다.\n복원 전에 안전 백업을 만들 수 있습니다.",
                         DataRestoreMissingDatabase: "백업 파일에 timepilot.db가 없어 복원할 수 없습니다.",
                         DataRestoreInvalidBackup: detail => $"ActiveLogbook 백업 파일이 아니거나 백업 파일이 손상되었습니다.\n\n{detail}",
                         DataBackupReadmeTitle: "ActiveLogbook 백업",
@@ -675,13 +677,13 @@ namespace TimePilot.WinForms.KYS24
                         DataBackupCompleted: (filePath, count) => $"백업 파일을 만들었습니다. 포함 파일 {count}개\n\n{filePath}",
                         DataBackupFailed: message => $"백업 만들기에 실패했습니다.\n\n{message}",
                         DataRestorePlan: (hasSettings, logCount, createdAt) =>
-                            $"이 전체 복원 백업에는 사용 기록 데이터베이스{(hasSettings ? ", 설정" : "")}{(logCount > 0 ? $", 로그 {logCount}개" : "")}가 포함되어 있습니다."
+                            $"이 백업에는 사용 기록 데이터베이스{(hasSettings ? ", 설정" : "")}{(logCount > 0 ? $", 로그 {logCount}개" : "")}가 포함되어 있습니다."
                             + (createdAt is { } value ? $"\n백업 생성 시각: {value.ToLocalTime():yyyy-MM-dd HH:mm:ss}" : ""),
-                        DataRestoreCompleted: (count, safetyBackupPath) => $"전체 복원이 완료되었습니다. 복원 파일 {count}개\n\n복원 전 안전 백업:\n{safetyBackupPath}\n\n방금 전 상태로 되돌리려면 이 안전 백업 파일을 다시 전체 복원하세요.",
-                        DataRestoreCompletedWithoutSafetyBackup: count => $"전체 복원이 완료되었습니다. 복원 파일 {count}개\n\n사용자 선택에 따라 안전 백업은 생성되지 않았습니다. 복원 직전 상태로 되돌릴 안전 백업 파일은 없습니다.",
-                        DataRestoreFailed: message => $"전체 복원에 실패했습니다.\n\n{message}",
-                        DataRestoreAnalyzingBackup: "백업 파일 분석 중...",
-                        DataRestorePreparing: "전체 복원 준비 중...",
+                        DataRestoreCompleted: (count, safetyBackupPath) => $"백업에서 복원했습니다. 복원 파일 {count}개\n\n복원 전 안전 백업:\n{safetyBackupPath}\n\n복원 직전 상태로 돌아가려면 이 안전 백업으로 복원하세요.",
+                        DataRestoreCompletedWithoutSafetyBackup: count => $"백업에서 복원했습니다. 복원 파일 {count}개\n\n사용자 선택에 따라 안전 백업은 생성되지 않았습니다. 복원 직전 상태로 되돌릴 안전 백업 파일은 없습니다.",
+                        DataRestoreFailed: message => $"백업에서 복원하지 못했습니다.\n\n{message}",
+                        DataRestoreAnalyzingBackup: "백업 파일을 확인하고 있습니다…",
+                        DataRestorePreparing: "백업 복원 준비 중...",
                         DataRestoreCreatingSafetyBackup: "복원 전 안전 백업 생성 중...",
                         DataRestoreApplyingBackup: "백업 데이터 적용 중...",
                         DataRestoreRestartingSession: "ActiveLogbook 기록 세션 다시 시작 중..."),
@@ -827,7 +829,7 @@ namespace TimePilot.WinForms.KYS24
                         ExportCsv: "Export CSV...",
                         ExportRawData: "Export all raw data...",
                         CreateDataBackup: "Create backup...",
-                        RestoreDataBackup: "Full restore from backup...",
+                        RestoreDataBackup: "Restore from backup...",
                         Exit: "Exit",
                         SettingsMenu: "Settings",
                         Preferences: "Preferences...",
@@ -978,9 +980,9 @@ namespace TimePilot.WinForms.KYS24
                         RawDataExportTitle: "Export all raw data",
                         RawDataExportWarning: "Export all internal table CSV files as a ZIP for external analysis or data diagnostics, without a date range limit. This is not a restorable backup; use Create backup for that.\n\nThe ZIP can include app names, process names, executable paths, usage times and runtime records. Take care when sharing or storing it externally. Continue?",
                         DataBackupTitle: "ActiveLogbook backup",
-                        DataRestoreTitle: "ActiveLogbook full restore",
+                        DataRestoreTitle: "Restore from backup",
                         DataBackupWarning: "The backup file includes the usage database and settings. It can contain personal usage records, so be careful when storing or sharing it.\n\nCreate a backup?",
-                        DataRestoreWarning: "The currently supported method is full replacement restore. If you continue, the current usage database and settings will be replaced with the backup contents.\n\nYou can choose whether to create a safety backup of the current data before restoring. ActiveLogbook will restart the current recording session after restore.",
+                        DataRestoreWarning: "Your current records will be replaced by this backup. Records added since the backup may be lost. If the backup includes settings, it also replaces your current settings.\nYou can create a safety backup before restoring.",
                         DataRestoreMissingDatabase: "This backup cannot be restored because timepilot.db is missing.",
                         DataRestoreInvalidBackup: detail => $"This file is not a valid ActiveLogbook backup or the backup is damaged.\n\n{detail}",
                         DataBackupReadmeTitle: "ActiveLogbook backup",
@@ -1044,13 +1046,13 @@ namespace TimePilot.WinForms.KYS24
                         DataBackupCompleted: (filePath, count) => $"Created the backup file. Included files: {count}\n\n{filePath}",
                         DataBackupFailed: message => $"Backup failed.\n\n{message}",
                         DataRestorePlan: (hasSettings, logCount, createdAt) =>
-                            $"This full-restore backup includes the usage database{(hasSettings ? ", settings" : "")}{(logCount > 0 ? $", and {logCount} log file(s)" : "")}."
+                            $"This backup includes the usage database{(hasSettings ? ", settings" : "")}{(logCount > 0 ? $", and {logCount} log file(s)" : "")}."
                             + (createdAt is { } value ? $"\nBackup created at: {value.ToLocalTime():yyyy-MM-dd HH:mm:ss}" : ""),
-                        DataRestoreCompleted: (count, safetyBackupPath) => $"Full restore completed. Restored files: {count}\n\nSafety backup before restore:\n{safetyBackupPath}\n\nTo return to the state from just before this restore, full-restore this safety backup file.",
-                        DataRestoreCompletedWithoutSafetyBackup: count => $"Full restore completed. Restored files: {count}\n\nNo safety backup was created by your choice. There is no safety backup file for returning to the state just before this restore.",
-                        DataRestoreFailed: message => $"Full restore failed.\n\n{message}",
-                        DataRestoreAnalyzingBackup: "Analyzing backup file...",
-                        DataRestorePreparing: "Preparing full restore...",
+                        DataRestoreCompleted: (count, safetyBackupPath) => $"Restored from backup. Restored files: {count}\n\nSafety backup before restore:\n{safetyBackupPath}\n\nTo return to the state just before the restore, restore from this safety backup.",
+                        DataRestoreCompletedWithoutSafetyBackup: count => $"Restored from backup. Restored files: {count}\n\nNo safety backup was created by your choice. There is no safety backup file for returning to the state just before this restore.",
+                        DataRestoreFailed: message => $"Could not restore from backup.\n\n{message}",
+                        DataRestoreAnalyzingBackup: "Checking the backup file...",
+                        DataRestorePreparing: "Preparing to restore from backup...",
                         DataRestoreCreatingSafetyBackup: "Creating safety backup before restore...",
                         DataRestoreApplyingBackup: "Applying backup data...",
                         DataRestoreRestartingSession: "Restarting ActiveLogbook recording session..."),

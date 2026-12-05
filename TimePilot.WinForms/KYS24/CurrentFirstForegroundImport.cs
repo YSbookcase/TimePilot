@@ -4,7 +4,8 @@ internal enum ForegroundOverlapPolicy { SkipOverlaps, KeepSameAppEdges }
 internal enum ForegroundImportDecision
 {
     AddWhole, AddEdges, NoEligibleEdges, SameAppOverlapSkipped, DifferentAppOverlap,
-    UnresolvedApp, UnresolvedCurrentApp, InvalidInterval, OverlappingBackupRows, UnclosedBackup, AmbiguousDuration
+    UnresolvedApp, UnresolvedCurrentApp, InvalidInterval, OverlappingBackupRows, UnclosedBackup, AmbiguousDuration,
+    CurrentIdleOverlap, PeriodBoundary, AddObservation, CurrentObservationExists
 }
 
 // AppKey is an already resolved app identity, shared by both inputs; it is not a raw DB ID or path.
@@ -27,15 +28,7 @@ internal static class CurrentFirstForegroundImport
         if (candidates.Select(row => row.Id).Distinct().Count() != candidates.Length)
             throw new InvalidDataException("Backup foreground IDs are not unique.");
         var valid = candidates.Where(row => row.Start < row.End).ToArray();
-        var conflicts = new HashSet<long>();
-        var maxEnd = DateTimeOffset.MinValue;
-        for (var i = 0; i < valid.Length; i++)
-        {
-            var row = valid[i];
-            if (maxEnd > row.Start || (i + 1 < valid.Length && valid[i + 1].Start < row.End))
-                conflicts.Add(row.Id);
-            if (row.End > maxEnd) maxEnd = row.End;
-        }
+        var conflicts = FindOverlappingIds(valid).ToHashSet();
 
         return Array.AsReadOnly(candidates.Select(Decide).ToArray());
 
@@ -73,7 +66,19 @@ internal static class CurrentFirstForegroundImport
         }
     }
 
-    private sealed class IntervalIndex
+    internal static IEnumerable<long> FindOverlappingIds(IReadOnlyList<ForegroundImportRecord> sorted)
+    {
+        var maxEnd = DateTimeOffset.MinValue;
+        for (var i = 0; i < sorted.Count; i++)
+        {
+            var row = sorted[i];
+            if (maxEnd > row.Start || (i + 1 < sorted.Count && sorted[i + 1].Start < row.End))
+                yield return row.Id;
+            if (row.End > maxEnd) maxEnd = row.End;
+        }
+    }
+
+    internal sealed class IntervalIndex
     {
         private readonly ForegroundImportRecord[] rows;
         private readonly DateTimeOffset[] maxEnds;

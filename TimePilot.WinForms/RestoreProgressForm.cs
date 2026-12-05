@@ -18,7 +18,7 @@ namespace TimePilot.WinForms
         {
             isEnglish = language == UiLanguage.English;
             this.totalSteps = Math.Max(1, totalSteps);
-            InitializeComponent();
+            InitializeComponent(language);
         }
 
         public Task WaitForCloseAsync() => completionSource.Task;
@@ -64,11 +64,11 @@ namespace TimePilot.WinForms
             closeButton.Focus();
         }
 
-        private void InitializeComponent()
+        private void InitializeComponent(UiLanguage language)
         {
             SuspendLayout();
 
-            Text = isEnglish ? "ActiveLogbook full restore" : "ActiveLogbook 전체 복원";
+            Text = UiText.Main.DataRestoreTitleFor(language);
             StartPosition = FormStartPosition.Manual;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;

@@ -8,7 +8,8 @@ namespace TimePilot.WinForms.KYS24
         long DurationMs,
         int ProcessId,
         bool HasMainWindow,
-        bool IsCurrentSessionProcess)
+        bool IsCurrentSessionProcess,
+        bool EndUnconfirmed = false)
     {
         public string StartedAtText => StartedAt.ToLocalTime().ToString("HH:mm:ss", CultureInfo.CurrentCulture);
 
@@ -19,7 +20,9 @@ namespace TimePilot.WinForms.KYS24
 
         public bool IsRunning => EndedAt is null;
 
-        public string StatusText => EndedAt is null ? UiText.Main.Running : UiText.Main.Ended;
+        public string StatusText => EndUnconfirmed
+            ? UiText.CurrentLanguage == UiLanguage.English ? "End unconfirmed" : "종료 미확인"
+            : EndedAt is null ? UiText.Main.Running : UiText.Main.Ended;
 
         public string ObservationTypeText
         {

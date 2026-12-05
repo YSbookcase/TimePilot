@@ -31,6 +31,14 @@ public sealed class KeepLaterRestorePreviewFormTests
                 return comparison;
             });
             chooser.Show();
+            var english = language == (int)UiLanguage.English;
+            var restoreTitle = english ? "Restore from backup" : "백업으로 복원";
+            Assert.Equal(restoreTitle, Find<RadioButton>(chooser, "restoreModeFullReplace").Text);
+            Assert.Equal(english ? "Continue restore" : "복원 계속", Find<Button>(chooser, "continueFullRestore").Text);
+            using var safety = new RestoreSafetyBackupChoiceForm((UiLanguage)language);
+            using var progress = new RestoreProgressForm((UiLanguage)language, totalSteps: 5);
+            Assert.Equal(restoreTitle, safety.Text);
+            Assert.Equal(restoreTitle, progress.Text);
             Assert.Equal(language == (int)UiLanguage.English ? "Detailed analysis" : "상세 분석", Find<Button>(chooser, "analyzeRestore").Text);
             Assert.False(Find<Button>(chooser, "keepLaterPreview").Enabled);
             var analysis = chooser.AnalyzeAsync();
@@ -59,6 +67,7 @@ public sealed class KeepLaterRestorePreviewFormTests
             Assert.Equal(2, radios.Count(r => !r.Enabled));
             Save(chooser, $"restore-choice-{language}.png");
             Assert.Equal(UiText.Main.DataRestoreWarningFor((UiLanguage)language), Find<Label>(chooser, "fullRestoreWarning").Text);
+            Assert.Contains(english ? "will be replaced" : "대체", Find<Label>(chooser, "fullRestoreWarning").Text);
             AssertLayout(chooser);
             using var form = new KeepLaterRestorePreviewForm(preview, (UiLanguage)language);
             form.Show();
