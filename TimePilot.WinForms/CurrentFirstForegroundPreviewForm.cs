@@ -42,7 +42,7 @@ internal sealed class CurrentFirstForegroundPreviewForm : Form
     internal CurrentFirstForegroundPreviewForm(CurrentFirstForegroundPreview preview, bool en,
         Func<ForegroundOverlapPolicy, string, Task<ForegroundImportTestOutput>>? build = null,
         ForegroundPreviewViewState? viewState = null, Func<BackupImportPeriod?, Task<CurrentFirstForegroundPreview>>? reanalyze = null, string? applyDatabase = null,
-        string? safetyBackupDirectory = null)
+        string? safetyBackupDirectory = null, bool allowFullPreview = false)
     {
         this.en = en;
         this.build = build;
@@ -55,7 +55,7 @@ internal sealed class CurrentFirstForegroundPreviewForm : Form
         MinimizeBox = false;
 
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(12), ColumnCount = 1, RowCount = 8 };
-        layout.RowStyles.Add(new(SizeType.Absolute, applyDatabase is not null ? 72 : preview.Binding is null ? 38 : 54));
+        layout.RowStyles.Add(new(SizeType.Absolute, allowFullPreview || applyDatabase is not null ? 72 : preview.Binding is null ? 38 : 54));
         layout.RowStyles.Add(new(SizeType.AutoSize));
         layout.RowStyles.Add(new(SizeType.Absolute, 30));
         layout.RowStyles.Add(new(SizeType.Percent, 100));
@@ -70,7 +70,9 @@ internal sealed class CurrentFirstForegroundPreviewForm : Form
                     : "일부 기록을 분석하지 못했습니다. 모든 기록 유형을 검증하기 전에는 적용할 수 없습니다.")
                 : applyDatabase is not null
                 ? (en ? "Only missing records are added. Current records and settings are kept."
-                    : "빠진 기록만 추가합니다. 현재 기록과 설정은 유지됩니다.") : build is not null
+                    : "빠진 기록만 추가합니다. 현재 기록과 설정은 유지됩니다.") : allowFullPreview
+                ? (en ? "Read-only preview. Current records and settings are unchanged."
+                    : "읽기 전용 미리보기입니다. 현재 기록과 설정은 변경하지 않습니다.") : build is not null
                 ? (en ? "Foreground app records only. You can create a separate test database. The running database is not replaced."
                     : "전경 앱 기록만 분석합니다. 별도 검증용 DB를 만들 수 있으며, 현재 사용 중인 DB는 교체하지 않습니다.") : en
                 ? "Foreground app records only. Current records and settings are unchanged. Nothing is imported here."
@@ -111,7 +113,7 @@ internal sealed class CurrentFirstForegroundPreviewForm : Form
         controls.Controls.Add(filter);
         static string FormatDates(BackupImportPeriod period) => $"{period.StartDate:yyyy-MM-dd} ~ {period.EndDate:yyyy-MM-dd}";
         string PeriodText() => preview.Binding?.Period is { } period ? FormatDates(period) : en ? "All dates" : "전체 기간";
-        if (reanalyze is not null && applyDatabase is not null && preview.Binding is not null)
+        if (reanalyze is not null && (allowFullPreview || applyDatabase is not null) && preview.Binding is not null)
         {
             clearPeriod.Text = en ? "All dates" : "전체 기간으로";
             controls.Controls.AddRange([choosePeriod, clearPeriod]);
@@ -295,9 +297,9 @@ internal sealed class CurrentFirstForegroundPreviewForm : Form
             edges.Visible = !showIdle && !showProcess && !showRecorder;
             segments = foreground.IntervalCount;
             var notice = BuildNotice();
-            noticeLabel.Text = applyDatabase is not null && !applyBlocked
-                ? notice + "\r\n" + (en ? $"To add: {segments:N0} foreground, {idleCount:N0} idle, {processCount:N0} process, {recorderCount:N0} recorder, {eventCount:N0} events."
-                    : $"전체 추가: 전경 {segments:N0}개, 유휴 {idleCount:N0}개, 프로세스 {processCount:N0}개, 앱 실행 {recorderCount:N0}개, 이벤트 {eventCount:N0}개")
+            noticeLabel.Text = (allowFullPreview || applyDatabase is not null) && !applyBlocked
+                ? notice + "\r\n" + (en ? $"Eligible: {segments:N0} foreground, {idleCount:N0} idle, {processCount:N0} process, {recorderCount:N0} recorder, {eventCount:N0} events."
+                    : $"추가 후보: 전경 {segments:N0}개, 유휴 {idleCount:N0}개, 프로세스 {processCount:N0}개, 앱 실행 {recorderCount:N0}개, 이벤트 {eventCount:N0}개")
                 : notice;
             apply.Enabled = !building && !analyzing && !applyBlocked && TotalIntervals > 0;
             create.Enabled = !building && !analyzing && !applyBlocked && recordType.SelectedIndex == 0 && segments > 0;
