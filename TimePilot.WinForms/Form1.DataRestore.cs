@@ -47,7 +47,10 @@ namespace TimePilot.WinForms
             }
 
             var previewState = new ForegroundPreviewViewState(false, 0);
-            var allowCurrentImport = IsForegroundImportSandbox;
+            var configuredImportDatabase = Environment.GetEnvironmentVariable(SharedImportDatabaseVariable);
+            var requireSafetyBackup = IsSharedDataImportEnabled(AppDataPaths.IsDevelopmentDataDirectory,
+                AppDataPaths.DatabasePath, configuredImportDatabase);
+            var allowCurrentImport = requireSafetyBackup || (string.IsNullOrEmpty(configuredImportDatabase) && IsForegroundImportSandbox);
             var allowFullPreview = AppDataPaths.IsDevelopmentDataDirectory;
             using var session = new CurrentFirstForegroundPreviewSession(backupZip, AppDataPaths.DatabasePath, AppDataPaths.SettingsPath,
                 includeIdle: allowFullPreview, includeProcess: allowFullPreview, includeRecorder: allowFullPreview);
@@ -64,7 +67,8 @@ namespace TimePilot.WinForms
 
             async Task<RestoreAttemptOutcome> OpenImportPreviewAsync(Form owner, BackupImportPeriod? initialPeriod = null)
             {
-                var result = await PreviewCurrentForegroundImportAsync(owner, session, previewState, allowCurrentImport, allowFullPreview, initialPeriod);
+                var result = await PreviewCurrentForegroundImportAsync(owner, session, previewState, allowCurrentImport,
+                    allowFullPreview, requireSafetyBackup, initialPeriod);
                 previewState = result.ViewState;
                 return result.Outcome;
             }
@@ -173,6 +177,21 @@ namespace TimePilot.WinForms
         private static bool IsForegroundImportSandbox => AppDataPaths.IsDevelopmentDataDirectory
             && Environment.GetEnvironmentVariable("TIMEPILOT_ENABLE_FOREGROUND_IMPORT_TEST") == "1";
 
+        internal const string SharedImportDatabaseVariable = "TIMEPILOT_SHARED_IMPORT_DATABASE";
+
+        internal static bool IsSharedDataImportEnabled(bool isDevelopment, string database, string? configuredDatabase)
+        {
+            if (!isDevelopment || configuredDatabase is null || !Path.IsPathFullyQualified(configuredDatabase)) return false;
+            try
+            {
+                return string.Equals(Path.GetFullPath(database), Path.GetFullPath(configuredDatabase), StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException)
+            {
+                return false;
+            }
+        }
+
         private bool IsRestoreBlockedByOtherWork(Form owner, string title)
         {
             if (!isExportRunning && !isAutomaticBackupRunning) return false;
@@ -185,7 +204,7 @@ namespace TimePilot.WinForms
 
         private async Task<(ForegroundPreviewViewState ViewState, RestoreAttemptOutcome Outcome)> PreviewCurrentForegroundImportAsync(Form owner,
             CurrentFirstForegroundPreviewSession session, ForegroundPreviewViewState viewState, bool allowCurrentImport,
-            bool allowFullPreview, BackupImportPeriod? initialPeriod)
+            bool allowFullPreview, bool requireSafetyBackup, BackupImportPeriod? initialPeriod)
         {
             var language = settings.UiLanguage;
             var english = language == UiLanguage.English;
@@ -212,7 +231,8 @@ namespace TimePilot.WinForms
                         {
                             evidence = await Task.Run(() => session.AnalyzePeriod(period, refresh: true));
                             return evidence.Preview;
-                        }, applyDatabase: applyDatabase, safetyBackupDirectory: safetyBackupDirectory, allowFullPreview: allowFullPreview);
+                        }, applyDatabase: applyDatabase, safetyBackupDirectory: safetyBackupDirectory, allowFullPreview: allowFullPreview,
+                        requireSafetyBackup: requireSafetyBackup);
                     var action = form.ShowDialog(owner);
                     viewState = form.ViewState;
                     if (owner.IsDisposed || isClosing) break;
@@ -223,7 +243,7 @@ namespace TimePilot.WinForms
                         try
                         {
                             imported = await ApplyCurrentForegroundImportAsync(owner, evidence, form.Policy, applyDatabase, title, english,
-                                viewState.CreateSafetyBackup ? safetyBackupDirectory : null);
+                                requireSafetyBackup || viewState.CreateSafetyBackup ? safetyBackupDirectory : null);
                         }
                         catch (ForegroundImportBackupException ex)
                         {
