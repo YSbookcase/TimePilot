@@ -2,6 +2,15 @@
 
 Korean source planning document: `docs/features/RESTORE_MERGE_POLICY.ko.md`.
 
+## Community Scope
+
+Both ZIP modes are in scope for Community: restoring while keeping records
+added after the backup, and appending missing backup records to the current
+database. The existing whole restore remains available. Keep the current
+developer-only apply restrictions until safety and compatibility are verified.
+The phase notes below describe the historical implementation stages, not
+edition restrictions or release status.
+
 ## Phase 2 Preparation (#346)
 
 The read-only preview now links to preparation diagnostics: source-scoped identity
@@ -17,8 +26,9 @@ Reference provenance and before/after/crossing/open/invalid buckets are separate
 from legacy overlap diagnostics. Both future restore choices remain disabled.
 See `KEEP_LATER_RESTORE_PREVIEW.md` for exact boundary/fallback rules, verification
 and unresolved mapping/settings policies. The plan below is not an implemented
-record writer. Cancel the chooser after preview-only testing; Continue full restore
-still invokes the existing full-replacement workflow.
+record writer. Cancel the chooser after preview-only testing; choosing Restore
+from backup and pressing Continue restore invokes the existing full-replacement
+workflow.
 
 ## 1. Goal
 

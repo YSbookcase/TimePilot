@@ -205,11 +205,11 @@
 - [x] Windows 설치 파일
 - [x] 한국어/영어 UI와 Windows 표시 언어 기반 첫 실행 기본값
 - [x] 전체 백업 및 전체 복원
-  - 병합 복원은 Pro 후보이며 정책은 `docs/features/RESTORE_MERGE_POLICY.ko.md`를 기준으로 한다.
+- [ ] Community의 두 ZIP 복원 방식 검증 및 배포: 백업 생성 시각 이후 기록 유지 복원과 현재 DB에 빠진 백업 기록만 가져오기. [병합 복원 정책](features/RESTORE_MERGE_POLICY.ko.md)을 따른다.
 - [ ] Microsoft Store 공개 배포 완료 및 설치·업데이트 검증
 - [ ] Pro 비공개 저장소에서 고급 분석, 리포트, 상세 추적을 관리
 
-주간·월간·연간 분석, 히트맵, 시간대 패턴, 목표·알림, 고급 백업/복원, 상세 추적과 데이터 암호화는 기본 Community 기능으로 확장하지 않는다. 구체적인 구현은 `docs/PRO_EDITION_STRATEGY.ko.md`의 경계에 따라 비공개 Pro 저장소에서 진행한다.
+주간·월간·연간 분석, 히트맵, 시간대 패턴, 목표·알림, 상세 추적과 데이터 암호화는 기본 Community 기능으로 확장하지 않는다. 구체적인 구현은 `docs/PRO_EDITION_STRATEGY.ko.md`의 경계에 따라 비공개 Pro 저장소에서 진행한다.
 
 ---
 

@@ -75,6 +75,7 @@ Foreground app usage sessions.
 - `ended_at`
 - `duration_ms`
 - `last_observed_at`
+- `end_unconfirmed`: `1` when a foreground row was closed at its last saved observation without a confirmed end.
 
 ### `idle_sessions.csv`
 
