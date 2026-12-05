@@ -17,6 +17,7 @@ namespace TimePilot.WinForms
         private bool isPreparingFrozen;
         private readonly bool allowKeepLater;
         private readonly bool allowCurrentImport;
+        private bool CanSelectImportPreview => previewCurrentImport is not null && (allowCurrentImport || previewCurrentImportForPeriod is not null);
         private RestoreModeChoice selectedMode = RestoreModeChoice.FullReplace;
         private readonly List<RadioButton> modeButtons = new();
         private readonly Label restoreWarning = new();
@@ -57,7 +58,7 @@ namespace TimePilot.WinForms
             this.restoreKeepLater = restoreKeepLater;
             this.allowKeepLater = allowKeepLater;
             this.allowCurrentImport = allowCurrentImport && previewCurrentImport is not null;
-            if (allowKeepLater || this.allowCurrentImport) selectedMode = RestoreModeChoice.Cancel;
+            if (allowKeepLater || CanSelectImportPreview) selectedMode = RestoreModeChoice.Cancel;
             this.detailedComparisonLoader = detailedComparisonLoader;
             this.confirmReanalysis = confirmReanalysis ?? (() => CenteredMessageDialog.Show(this,
                 isEnglish
@@ -80,7 +81,7 @@ namespace TimePilot.WinForms
             MinimizeBox = false;
             ShowIcon = false;
             ShowInTaskbar = false;
-            var showImportShortcut = previewCurrentImport is not null && !allowCurrentImport;
+            var showImportShortcut = previewCurrentImport is not null && !CanSelectImportPreview;
             var hasPreviewAction = prepareFrozen is not null || showImportShortcut;
             ClientSize = new Size(760, hasPreviewAction ? 710 : 670);
 
@@ -137,9 +138,11 @@ namespace TimePilot.WinForms
                 descriptionLabel: out var keepDescription, mode: RestoreModeChoice.KeepLater), 0, 1);
             keepLaterDescriptionLabel = keepDescription;
             modesPanel.Controls.Add(CreateModePanel(
-                isEnglish ? "Import backup records into current data" : "현재 데이터에 백업 기록 가져오기",
+                CanSelectImportPreview && !allowCurrentImport
+                    ? (isEnglish ? "Preview backup record import (read-only)" : "백업 기록 가져오기 미리보기 (읽기 전용)")
+                    : (isEnglish ? "Import backup records into current data" : "현재 데이터에 백업 기록 가져오기"),
                 BuildImportBackupRecordsDescription(),
-                enabled: allowCurrentImport,
+                enabled: CanSelectImportPreview,
                 selected: false,
                 descriptionLabel: out var importDescription, mode: RestoreModeChoice.CurrentImport), 0, 2);
             importBackupDescriptionLabel = importDescription;
@@ -197,8 +200,8 @@ namespace TimePilot.WinForms
             if (allowKeepLater && detailedComparisonLoader is null)
                 detailedAnalysisButton.Visible = keepLaterPreviewButton.Visible = false;
 
-            AcceptButton = prepareFrozen is null && !allowKeepLater && !allowCurrentImport ? continueButton : cancelButton;
-            if (prepareFrozen is not null || allowKeepLater || allowCurrentImport) Shown += (_, _) => cancelButton.Focus();
+            AcceptButton = prepareFrozen is null && !allowKeepLater && !CanSelectImportPreview ? continueButton : cancelButton;
+            if (prepareFrozen is not null || allowKeepLater || CanSelectImportPreview) Shown += (_, _) => cancelButton.Focus();
             CancelButton = cancelButton;
 
             root.Controls.Add(titleLabel, 0, 0);
@@ -282,9 +285,11 @@ namespace TimePilot.WinForms
                         RestoreModeChoice.KeepLater => isEnglish
                             ? "Large backups may take time to analyze and apply. Recording pauses during analysis and review. Current settings are kept."
                             : "기록이 많은 백업은 분석과 적용에 시간이 걸릴 수 있습니다. 분석·검토 중 기록을 일시 중지하며 현재 설정은 유지합니다.",
-                        RestoreModeChoice.CurrentImport => isEnglish
-                            ? "For large backups, review the dates you need first. Previewing does not change data; importing requires confirmation."
-                            : "기록이 많은 백업은 필요한 기간부터 지정해 검토하세요. 미리보기는 데이터를 바꾸지 않으며, 실제 가져오기는 별도로 확인합니다.",
+                        RestoreModeChoice.CurrentImport => !allowCurrentImport
+                            ? (isEnglish ? "Preview only. Your database and settings will not be changed."
+                                : "미리보기 전용입니다. 현재 데이터와 설정은 변경하지 않습니다.")
+                            : (isEnglish ? "For large backups, review the dates you need first. Previewing does not change data; importing requires confirmation."
+                                : "기록이 많은 백업은 필요한 기간부터 지정해 검토하세요. 미리보기는 데이터를 바꾸지 않으며, 실제 가져오기는 별도로 확인합니다."),
                         _ => UiText.Main.DataRestoreWarningFor(language)
                     };
                     continueButton.Enabled = !isAnalyzing && !isPreparingFrozen && !isConfirmingReanalysis;
@@ -389,6 +394,9 @@ namespace TimePilot.WinForms
             if (allowCurrentImport) return isEnglish
                 ? "Keep your current database and settings. Review which missing backup records can be added before applying."
                 : "현재 데이터베이스와 설정은 유지합니다. 백업에서 빠진 기록 중 추가할 수 있는 내용을 먼저 확인합니다.";
+            if (CanSelectImportPreview) return isEnglish
+                ? "Compare backup records with current data for all record types. Applying is not available."
+                : "전경·유휴·프로세스·앱 실행 및 Windows 이벤트를 현재 데이터와 비교합니다. 실제 적용은 하지 않습니다.";
             if (previewCurrentImport is not null) return isEnglish
                 ? "Preview which foreground records could be imported while keeping current data. Applying is not available."
                 : "현재 데이터를 유지하면서 가져올 수 있는 전경 앱 기록을 미리 봅니다. 실제 적용은 아직 지원하지 않습니다.";
@@ -412,7 +420,7 @@ namespace TimePilot.WinForms
             if (IsDisposed || isAnalyzing || isPreparingFrozen || isConfirmingReanalysis || selectedMode == RestoreModeChoice.Cancel) return;
             if (selectedMode == RestoreModeChoice.CurrentImport)
             {
-                if (allowCurrentImport) await PreviewCurrentImportAsync();
+                if (CanSelectImportPreview) await PreviewCurrentImportAsync();
                 return;
             }
 
@@ -545,8 +553,8 @@ namespace TimePilot.WinForms
 
         private async Task PreviewCurrentImportForPeriodAsync()
         {
-            if (!allowCurrentImport || selectedMode != RestoreModeChoice.CurrentImport || previewCurrentImportForPeriod is null) return;
-            if (await RunChildModeAsync(previewCurrentImportForPeriod) == RestoreAttemptOutcome.Finished)
+            if (!CanSelectImportPreview || selectedMode != RestoreModeChoice.CurrentImport || previewCurrentImportForPeriod is null) return;
+            if (await RunChildModeAsync(previewCurrentImportForPeriod) == RestoreAttemptOutcome.Finished && allowCurrentImport)
                 FinishMode(RestoreModeChoice.CurrentImport);
         }
 

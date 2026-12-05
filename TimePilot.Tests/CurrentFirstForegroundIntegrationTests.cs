@@ -8,6 +8,27 @@ namespace TimePilot.Tests;
 public sealed class CurrentFirstForegroundIntegrationTests
 {
     [Fact]
+    public void ScopedFullPreviewDoesNotModifyItsInputs()
+    {
+        using var f = new CategoryImportFixture();
+        CombinedImportScenario.CreateBackup(f, f.Zip, f.Now.AddHours(9));
+        var paths = new[] { f.Zip, f.TargetDb, f.Settings };
+        var hashes = paths.Select(f.Hash).ToArray();
+        using (var session = CombinedImportScenario.Preview(f.Zip, f.TargetDb, f.Settings))
+        {
+            var period = BackupImportPeriod.FromDates(f.Now.Date, f.Now.Date, TimeZoneInfo.Utc);
+            var preview = session.AnalyzePeriod(period).Preview;
+            Assert.Equal(period, preview.Binding!.Period);
+            Assert.NotEmpty(preview.Rows);
+            Assert.NotEmpty(preview.IdleRows!);
+            Assert.NotEmpty(preview.ProcessRows!);
+            Assert.NotEmpty(preview.Recorder!.Rows);
+            Assert.NotNull(session.AnalyzePeriod(null, refresh: true).Preview.Recorder);
+        }
+        Assert.Equal(hashes, paths.Select(f.Hash));
+    }
+
+    [Fact]
     public void SpecifiedDayLimitsAllRecordTypesAndDoesNotClipCrossingSessions()
     {
         using var f = new CategoryImportFixture();

@@ -314,6 +314,44 @@ public sealed class CurrentFirstForegroundPreviewTests
                     Assert.Equal(DialogResult.OK, chooser.DialogResult);
                 }
                 var start = DateTimeOffset.UnixEpoch;
+                var previewCalls = 0;
+                using (var readOnlyChooser = new RestoreModeChoiceForm(english ? UiLanguage.English : UiLanguage.Korean, backupPlan,
+                    allowKeepLater: true, previewCurrentImport: _ => Task.FromResult(RestoreAttemptOutcome.Finished),
+                    previewCurrentImportForPeriod: _ =>
+                    {
+                        previewCalls++;
+                        return Task.FromResult(RestoreAttemptOutcome.Finished);
+                    }))
+                {
+                    readOnlyChooser.Show();
+                    var mode = Find<RadioButton>(readOnlyChooser, "restoreModeCurrentImport");
+                    Assert.True(mode.Enabled);
+                    mode.Checked = true;
+                    var periodButton = Find<Button>(readOnlyChooser, "previewCurrentImportForPeriod");
+                    Assert.True(periodButton.Visible && periodButton.Enabled);
+                    periodButton.PerformClick();
+                    Assert.Equal(1, previewCalls);
+                    Assert.Equal(DialogResult.None, readOnlyChooser.DialogResult);
+                    readOnlyChooser.ContinueSelectedModeAsync().GetAwaiter().GetResult();
+                    Assert.Equal(DialogResult.None, readOnlyChooser.DialogResult);
+                    Assert.Equal(RestoreModeChoice.Cancel, readOnlyChooser.Choice);
+                }
+                var fullPreview = new CurrentFirstForegroundPreview([])
+                {
+                    Binding = new ForegroundSnapshotBinding("backup", "current", start),
+                    IdleRows = [],
+                    ProcessRows = [],
+                    Recorder = new RecorderPreview([], 0)
+                };
+                using (var readOnlyPreview = new CurrentFirstForegroundPreviewForm(fullPreview, english,
+                    reanalyze: _ => Task.FromResult(fullPreview), allowFullPreview: true))
+                {
+                    readOnlyPreview.Show();
+                    Assert.Equal(4, Find<ComboBox>(readOnlyPreview, "importRecordType").Items.Count);
+                    Assert.True(Find<Button>(readOnlyPreview, "chooseImportPeriod").Visible);
+                    Assert.Empty(readOnlyPreview.Controls.Find("applyForegroundImport", true));
+                    Assert.Empty(readOnlyPreview.Controls.Find("createForegroundImportTestDb", true));
+                }
                 var row = new ForegroundPreviewRow("editor", start, start.AddHours(1),
                     new(1, ForegroundImportDecision.SameAppOverlapSkipped, []),
                     new(1, ForegroundImportDecision.AddEdges, [new(start, start.AddMinutes(15))]));
