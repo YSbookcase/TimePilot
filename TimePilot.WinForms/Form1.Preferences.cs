@@ -99,7 +99,7 @@ namespace TimePilot.WinForms
                 form.AutomaticBackupEnabled,
                 form.AutomaticBackupDirectory,
                 form.AutomaticBackupRetentionCount,
-                settings.AutomaticBackupLocalMinute);
+                form.AutomaticBackupLocalMinute);
             nextAutomaticBackupCheckAt = null;
             if (settings.AutomaticBackupEnabled && !form.ClearUsageDataRequested)
                 _ = TryRunAutomaticBackupAsync(forceCheck: true);

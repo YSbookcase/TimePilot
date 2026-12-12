@@ -5,6 +5,7 @@ namespace TimePilot.WinForms
 {
     internal sealed class PreferencesForm : Form
     {
+        private const int DefaultScheduledBackupMinute = 9 * 60;
         private readonly bool allowStartupChanges;
         private readonly ComboBox languageComboBox = new();
         private readonly TextBox koreanWebSearchSuffixTextBox = new();
@@ -29,6 +30,8 @@ namespace TimePilot.WinForms
         private readonly Button openAutomaticBackupFolderButton = new();
         private readonly NumericUpDown automaticBackupRetentionNumeric = new();
         private readonly Label automaticBackupCopiesLabel = new();
+        private readonly ComboBox automaticBackupModeComboBox = new();
+        private readonly DateTimePicker automaticBackupTimePicker = new();
         private readonly Label automaticBackupNextCheckLabel = new();
         private readonly TextBox automaticBackupHistoryTextBox = new();
         private readonly Button openDataFolderButton = new();
@@ -54,6 +57,7 @@ namespace TimePilot.WinForms
             AutomaticBackupEnabled = settings.AutomaticBackupEnabled;
             AutomaticBackupDirectory = settings.AutomaticBackupDirectory;
             AutomaticBackupRetentionCount = settings.AutomaticBackupRetentionCount;
+            AutomaticBackupLocalMinute = settings.AutomaticBackupLocalMinute;
 
             InitializeComponent();
             ConfigureLanguageControls();
@@ -94,6 +98,8 @@ namespace TimePilot.WinForms
 
         public int AutomaticBackupRetentionCount { get; private set; }
 
+        public int? AutomaticBackupLocalMinute { get; private set; }
+
         private void InitializeComponent()
         {
             var idleThresholdLabel = new Label();
@@ -111,6 +117,7 @@ namespace TimePilot.WinForms
             var automaticBackupRetentionLabel = new Label();
             var automaticBackupPrivacyLabel = new Label();
             var automaticBackupPolicyLabel = new Label();
+            var automaticBackupModeLabel = new Label();
             var dataManagementGroupBox = new GroupBox();
             var dataManagementLabel = new Label();
 
@@ -123,7 +130,7 @@ namespace TimePilot.WinForms
 
             tabControl.Location = new Point(10, 10);
             tabControl.Name = "preferencesTabControl";
-            tabControl.Size = new Size(450, 535);
+            tabControl.Size = new Size(450, 567);
             tabControl.TabPages.Add(generalTabPage);
             tabControl.TabPages.Add(dataTabPage);
 
@@ -293,13 +300,16 @@ namespace TimePilot.WinForms
             automaticBackupGroupBox.Controls.Add(automaticBackupRetentionLabel);
             automaticBackupGroupBox.Controls.Add(automaticBackupRetentionNumeric);
             automaticBackupGroupBox.Controls.Add(automaticBackupCopiesLabel);
+            automaticBackupGroupBox.Controls.Add(automaticBackupModeLabel);
+            automaticBackupGroupBox.Controls.Add(automaticBackupModeComboBox);
+            automaticBackupGroupBox.Controls.Add(automaticBackupTimePicker);
             automaticBackupGroupBox.Controls.Add(automaticBackupPrivacyLabel);
             automaticBackupGroupBox.Controls.Add(automaticBackupPolicyLabel);
             automaticBackupGroupBox.Controls.Add(automaticBackupNextCheckLabel);
             automaticBackupGroupBox.Controls.Add(automaticBackupHistoryTextBox);
             automaticBackupGroupBox.Location = new Point(10, 12);
             automaticBackupGroupBox.Name = "automaticBackupGroupBox";
-            automaticBackupGroupBox.Size = new Size(410, 310);
+            automaticBackupGroupBox.Size = new Size(410, 342);
             automaticBackupGroupBox.TabIndex = 5;
             automaticBackupGroupBox.TabStop = false;
             automaticBackupGroupBox.Text = UiText.Preferences.AutomaticBackupGroup;
@@ -347,21 +357,42 @@ namespace TimePilot.WinForms
             automaticBackupCopiesLabel.AutoSize = true;
             automaticBackupCopiesLabel.Location = new Point(194, 116);
 
-            automaticBackupPrivacyLabel.Location = new Point(16, 143);
+            automaticBackupModeLabel.AutoSize = true;
+            automaticBackupModeLabel.Location = new Point(16, 148);
+            automaticBackupModeLabel.Text = UiText.Preferences.AutomaticBackupMode;
+
+            automaticBackupModeComboBox.Name = "automaticBackupModeComboBox";
+            automaticBackupModeComboBox.AccessibleName = UiText.Preferences.AutomaticBackupMode;
+            automaticBackupModeComboBox.DropDownStyle = ComboBoxStyle.DropDownList;
+            automaticBackupModeComboBox.Location = new Point(114, 144);
+            automaticBackupModeComboBox.Size = new Size(170, 23);
+            automaticBackupModeComboBox.Items.AddRange(
+                [UiText.Preferences.AutomaticBackupModeAutomatic, UiText.Preferences.AutomaticBackupModeScheduled]);
+            automaticBackupModeComboBox.SelectedIndexChanged += OnAutomaticBackupSettingChanged;
+
+            automaticBackupTimePicker.Name = "automaticBackupTimePicker";
+            automaticBackupTimePicker.AccessibleName = UiText.Preferences.AutomaticBackupLocalTime;
+            automaticBackupTimePicker.Format = DateTimePickerFormat.Custom;
+            automaticBackupTimePicker.CustomFormat = "HH:mm";
+            automaticBackupTimePicker.ShowUpDown = true;
+            automaticBackupTimePicker.Location = new Point(302, 144);
+            automaticBackupTimePicker.Size = new Size(90, 23);
+
+            automaticBackupPrivacyLabel.Location = new Point(16, 175);
             automaticBackupPrivacyLabel.Size = new Size(376, 34);
             automaticBackupPrivacyLabel.Text = UiText.Preferences.AutomaticBackupPrivacy;
 
-            automaticBackupPolicyLabel.Location = new Point(16, 177);
+            automaticBackupPolicyLabel.Location = new Point(16, 209);
             automaticBackupPolicyLabel.Size = new Size(376, 30);
             automaticBackupPolicyLabel.Text = UiText.Preferences.AutomaticBackupPolicy;
 
             automaticBackupNextCheckLabel.Name = "automaticBackupNextCheckLabel";
-            automaticBackupNextCheckLabel.Location = new Point(16, 209);
+            automaticBackupNextCheckLabel.Location = new Point(16, 241);
             automaticBackupNextCheckLabel.Size = new Size(376, 18);
 
             automaticBackupHistoryTextBox.Name = "automaticBackupHistoryTextBox";
             automaticBackupHistoryTextBox.AccessibleName = UiText.Preferences.AutomaticBackupHistory;
-            automaticBackupHistoryTextBox.Location = new Point(16, 229);
+            automaticBackupHistoryTextBox.Location = new Point(16, 261);
             automaticBackupHistoryTextBox.Size = new Size(376, 72);
             automaticBackupHistoryTextBox.Multiline = true;
             automaticBackupHistoryTextBox.ReadOnly = true;
@@ -372,7 +403,7 @@ namespace TimePilot.WinForms
             dataManagementGroupBox.Controls.Add(deploymentDiagnosticsButton);
             dataManagementGroupBox.Controls.Add(clearUsageDataButton);
             dataManagementGroupBox.Controls.Add(backupRemovalButton);
-            dataManagementGroupBox.Location = new Point(10, 332);
+            dataManagementGroupBox.Location = new Point(10, 364);
             dataManagementGroupBox.Name = "dataManagementGroupBox";
             dataManagementGroupBox.Size = new Size(410, 142);
             dataManagementGroupBox.TabIndex = 6;
@@ -410,7 +441,7 @@ namespace TimePilot.WinForms
             backupRemovalButton.Click += (_, _) => BackupRemovalRequested?.Invoke(this, EventArgs.Empty);
 
             sponsorLinkLabel.AutoSize = true;
-            sponsorLinkLabel.Location = new Point(10, 479);
+            sponsorLinkLabel.Location = new Point(10, 511);
             sponsorLinkLabel.Name = "sponsorLinkLabel";
             sponsorLinkLabel.Size = new Size(120, 15);
             sponsorLinkLabel.TabStop = true;
@@ -419,7 +450,7 @@ namespace TimePilot.WinForms
 
             okButton.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
             okButton.DialogResult = DialogResult.OK;
-            okButton.Location = new Point(294, 563);
+            okButton.Location = new Point(294, 595);
             okButton.Name = "okButton";
             okButton.Size = new Size(75, 27);
             okButton.Text = UiText.Common.Save;
@@ -427,13 +458,13 @@ namespace TimePilot.WinForms
 
             cancelButton.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
             cancelButton.DialogResult = DialogResult.Cancel;
-            cancelButton.Location = new Point(375, 563);
+            cancelButton.Location = new Point(375, 595);
             cancelButton.Name = "cancelButton";
             cancelButton.Size = new Size(75, 27);
             cancelButton.Text = UiText.Common.Cancel;
 
             resetPreferencesButton.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
-            resetPreferencesButton.Location = new Point(20, 563);
+            resetPreferencesButton.Location = new Point(20, 595);
             resetPreferencesButton.Name = "resetPreferencesButton";
             resetPreferencesButton.Size = new Size(150, 27);
             resetPreferencesButton.Text = UiText.Preferences.ResetSettings;
@@ -442,7 +473,7 @@ namespace TimePilot.WinForms
             AcceptButton = okButton;
             CancelButton = cancelButton;
             AutoScaleMode = AutoScaleMode.Font;
-            ClientSize = new Size(470, 610);
+            ClientSize = new Size(470, 642);
             generalTabPage.Controls.Add(languageLabel);
             generalTabPage.Controls.Add(languageComboBox);
             generalTabPage.Controls.Add(idleThresholdLabel);
@@ -522,6 +553,8 @@ namespace TimePilot.WinForms
             ProcessRuntimeRiskAccepted = false;
             automaticBackupCheckBox.Checked = AppSettings.DefaultAutomaticBackupEnabled;
             automaticBackupRetentionNumeric.Value = AppSettings.DefaultAutomaticBackupRetentionCount;
+            automaticBackupModeComboBox.SelectedIndex = 0;
+            automaticBackupTimePicker.Value = DateTime.Today.AddMinutes(DefaultScheduledBackupMinute);
             koreanWebSearchSuffixTextBox.Text = AppSettings.DefaultKoreanWebSearchSuffix;
             ClearUsageDataRequested = false;
             clearUsageDataButton.Text = UiText.Preferences.ClearUsageData;
@@ -593,6 +626,9 @@ namespace TimePilot.WinForms
                 AppSettings.MaxAutomaticBackupRetentionCount);
             automaticBackupCopiesLabel.Text = UiText.Preferences.AutomaticBackupCopies(
                 (int)automaticBackupRetentionNumeric.Value);
+            automaticBackupModeComboBox.SelectedIndex = AutomaticBackupLocalMinute.HasValue ? 1 : 0;
+            automaticBackupTimePicker.Value = DateTime.Today.AddMinutes(
+                AutomaticBackupLocalMinute ?? DefaultScheduledBackupMinute);
             UpdateAutomaticBackupControls();
         }
 
@@ -629,6 +665,8 @@ namespace TimePilot.WinForms
             automaticBackupDirectoryTextBox.Enabled = isEnabled;
             chooseAutomaticBackupFolderButton.Enabled = isEnabled;
             automaticBackupRetentionNumeric.Enabled = isEnabled;
+            automaticBackupModeComboBox.Enabled = isEnabled;
+            automaticBackupTimePicker.Enabled = isEnabled && automaticBackupModeComboBox.SelectedIndex == 1;
             UpdateOpenAutomaticBackupFolderButton();
         }
 
@@ -858,6 +896,9 @@ namespace TimePilot.WinForms
                 ? null
                 : automaticBackupDirectoryTextBox.Text;
             AutomaticBackupRetentionCount = (int)automaticBackupRetentionNumeric.Value;
+            AutomaticBackupLocalMinute = automaticBackupModeComboBox.SelectedIndex == 1
+                ? (int)automaticBackupTimePicker.Value.TimeOfDay.TotalMinutes
+                : null;
 
             if (AutomaticBackupEnabled && AutomaticBackupDirectory is null)
             {

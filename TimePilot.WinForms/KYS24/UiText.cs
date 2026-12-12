@@ -336,6 +336,13 @@ namespace TimePilot.WinForms.KYS24
             public static string AutomaticBackupCopies(int count) => current.Preferences.AutomaticBackupCopies(count);
             public static string AutomaticBackupPrivacy => current.Preferences.AutomaticBackupPrivacy;
             public static string AutomaticBackupNeverRun => current.Preferences.AutomaticBackupNeverRun;
+            public static string AutomaticBackupMode => CurrentLanguage == UiLanguage.English ? "Run mode" : "실행 방식";
+            public static string AutomaticBackupModeAutomatic => CurrentLanguage == UiLanguage.English
+                ? "Once daily (automatic)" : "하루 1회 자동";
+            public static string AutomaticBackupModeScheduled => CurrentLanguage == UiLanguage.English
+                ? "Daily at set time" : "매일 지정 시각";
+            public static string AutomaticBackupLocalTime => CurrentLanguage == UiLanguage.English
+                ? "Daily time (local)" : "매일 실행 시각 (현지 시각)";
             public static string AutomaticBackupPolicy => CurrentLanguage == UiLanguage.English
                 ? "While the app is open, backs up changed data at most once per day."
                 : "앱 실행 중에만 확인하며, 데이터가 바뀌면 하루 최대 한 번 백업합니다.";
@@ -348,8 +355,8 @@ namespace TimePilot.WinForms.KYS24
             public static string AutomaticBackupNextCheckPending => CurrentLanguage == UiLanguage.English
                 ? "Next check: pending" : "다음 확인: 대기 중";
             public static string AutomaticBackupNextCheck(DateTimeOffset at) => CurrentLanguage == UiLanguage.English
-                ? $"Next check (estimated): {at.ToLocalTime():yyyy-MM-dd HH:mm}"
-                : $"다음 확인 예정: {at.ToLocalTime():yyyy-MM-dd HH:mm}";
+                ? $"Next check (saved schedule): {at.ToLocalTime():yyyy-MM-dd HH:mm}"
+                : $"다음 확인 예정 (저장된 설정): {at.ToLocalTime():yyyy-MM-dd HH:mm}";
             public static string AutomaticBackupLastSuccess(DateTimeOffset at, string path) =>
                 current.Preferences.AutomaticBackupLastSuccess(at, path);
             public static string AutomaticBackupLastFailure(DateTimeOffset at, string error) =>
