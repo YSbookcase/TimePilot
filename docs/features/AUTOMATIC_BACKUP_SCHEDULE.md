@@ -1,7 +1,7 @@
 # Automatic backup schedule
 
-In Preferences > Data > Automatic backup, choose "No set time" or set one local
-time each day with "After a set time." The retention count controls how many automatic ZIPs
+In Preferences > Data > Automatic backup, choose "Automatic throughout day" or
+set one local time each day with "Only after a set time." The retention count controls how many automatic ZIPs
 are kept, not when a backup runs. The next check reflects saved settings and is
 not a promise that a ZIP will be created. Hover over or press the help button
 to read the policy, and select the latest result to view the path or error.

@@ -367,6 +367,7 @@ namespace TimePilot.WinForms
             automaticBackupModeComboBox.Size = new Size(170, 23);
             automaticBackupModeComboBox.Items.AddRange(
                 [UiText.Preferences.AutomaticBackupModeAutomatic, UiText.Preferences.AutomaticBackupModeScheduled]);
+            automaticBackupToolTip.SetToolTip(automaticBackupModeComboBox, UiText.Preferences.AutomaticBackupModesHelp);
             automaticBackupModeComboBox.SelectedIndexChanged += OnAutomaticBackupSettingChanged;
 
             automaticBackupTimePicker.Name = "automaticBackupTimePicker";

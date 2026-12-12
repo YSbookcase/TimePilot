@@ -338,9 +338,9 @@ namespace TimePilot.WinForms.KYS24
             public static string AutomaticBackupNeverRun => current.Preferences.AutomaticBackupNeverRun;
             public static string AutomaticBackupMode => CurrentLanguage == UiLanguage.English ? "Run mode" : "실행 방식";
             public static string AutomaticBackupModeAutomatic => CurrentLanguage == UiLanguage.English
-                ? "No set time" : "시각 지정 안 함";
+                ? "Automatic throughout day" : "시각 제한 없이 자동";
             public static string AutomaticBackupModeScheduled => CurrentLanguage == UiLanguage.English
-                ? "After a set time" : "지정 시각 이후";
+                ? "Only after a set time" : "지정 시각 이후에만";
             public static string AutomaticBackupLocalTime => CurrentLanguage == UiLanguage.English
                 ? "Daily time (local)" : "매일 실행 시각 (현지 시각)";
             public static string AutomaticBackupPolicy => CurrentLanguage == UiLanguage.English
@@ -352,8 +352,8 @@ namespace TimePilot.WinForms.KYS24
                 ? "The next check uses the saved settings and may not create a ZIP. The retention count applies only to automatic backup ZIPs."
                 : "다음 확인 시각은 저장된 설정 기준이며, 확인할 때마다 ZIP이 만들어지는 것은 아닙니다. 보관 개수는 자동 백업 ZIP에만 적용됩니다.";
             public static string AutomaticBackupModesHelp => CurrentLanguage == UiLanguage.English
-                ? "No set time: checks on startup and periodically while the app runs, regardless of the time of day.\nAfter a set time: waits until the selected local time each day. If the app was closed then, it checks when you open it later that day."
-                : "시각 지정 안 함: 하루 중 시각에 관계없이 앱을 시작할 때와 실행 중 주기적으로 확인합니다.\n지정 시각 이후: 매일 설정한 시각 전에는 확인하지 않습니다. 그때 앱이 꺼져 있었다면 같은 날 다시 열 때 확인합니다.";
+                ? "Automatic throughout day: no time input needed. The app checks at startup and periodically while running.\nOnly after a set time: the app waits until that time each day. If it was closed then, it checks when you open it later that day."
+                : "시각 제한 없이 자동: 시각을 입력하지 않아도 백업합니다. 앱 시작 시와 실행 중 주기적으로 확인합니다.\n지정 시각 이후에만: 매일 설정한 시각까지 기다립니다. 그때 앱이 꺼져 있었다면 같은 날 다시 열 때 확인합니다.";
             public static string AutomaticBackupHistory => CurrentLanguage == UiLanguage.English
                 ? "Automatic backup history" : "자동 백업 결과";
             public static string AutomaticBackupChecking => CurrentLanguage == UiLanguage.English

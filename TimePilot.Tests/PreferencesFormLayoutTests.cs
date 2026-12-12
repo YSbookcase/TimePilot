@@ -100,6 +100,7 @@ namespace TimePilot.Tests
                         Assert.Single(backupGroup.Controls.Find("automaticBackupCheckBox", false)));
                     Assert.Equal(0, mode.SelectedIndex);
                     Assert.Equal(UiText.Preferences.AutomaticBackupModeAutomatic, mode.SelectedItem);
+                    Assert.Equal(UiText.Preferences.AutomaticBackupModesHelp, form.GetAutomaticBackupDetails(mode));
                     Assert.False(time.Enabled);
                     mode.SelectedIndex = 1;
                     Assert.Equal(UiText.Preferences.AutomaticBackupModeScheduled, mode.SelectedItem);
