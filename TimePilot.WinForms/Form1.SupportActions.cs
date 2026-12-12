@@ -15,7 +15,7 @@ namespace TimePilot.WinForms
             object? sender,
             EventArgs e)
         {
-            if (storage is null)
+            if (storage is null || isExportRunning || isCategoryTransferOpen || isBackupRemovalOpen)
                 return;
 
             using var form = new AppCategoryManagementForm(
@@ -23,7 +23,9 @@ namespace TimePilot.WinForms
                 settings,
                 settings.UiLanguage,
                 appIconCache,
-                appExecutableMetadataCache);
+                appExecutableMetadataCache,
+                ImportAppCategoriesAsync,
+                ExportAppCategoriesAsync);
             form.Icon = Icon;
             if (form.ShowDialog(this) == DialogResult.OK && form.CategoriesChanged)
             {

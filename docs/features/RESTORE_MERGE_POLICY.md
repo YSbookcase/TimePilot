@@ -34,7 +34,7 @@ workflow.
 
 ### Implemented Category-Only Scope (#347)
 
-File > Import app categories is separate from the record-merge restore proposed
+Settings > App Categories > Import app categories is separate from the record-merge restore proposed
 below. By default it adds missing custom categories and assigns only unclassified
 apps. File priority can replace current (including user) assignments after preview
 and explicit approval; color replacement is a separate default-off choice affecting

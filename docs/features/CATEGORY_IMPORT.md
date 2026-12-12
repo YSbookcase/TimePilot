@@ -2,7 +2,7 @@
 
 ## Scope
 
-File > Import app categories is separate from full restore. It reads the selected
+Settings > App Categories > Import app categories is separate from full restore. It reads the selected
 ZIP's single root `timepilot.db` into an owned temporary file, opens it read-only,
 checks SQLite integrity and loads category/app metadata. Nothing else in the ZIP
 is extracted or restored. The selected archive is not modified. Settings are not
@@ -11,6 +11,11 @@ required in the selected archive; the pre-apply safety backup must contain them.
 It also accepts the category-only JSON described below. JSON does not contain a DB
 or settings and is never accepted as a full restore backup.
 
+A successful import reloads the category options and app list in the open
+management window, and invalidates the summary and timeline caches. The
+management window discards its previous manual-category undo after a successful
+import so it cannot overwrite the newly imported assignments.
+
 The current database is previewed in a read transaction. Preview and cancel do not
 change it. The backup's metadata is frozen in memory after preview; changing or
 deleting the selected ZIP afterward cannot substitute a different import payload.
@@ -18,7 +23,7 @@ The same frozen-payload rule applies to JSON input.
 
 ## Category-Only Export
 
-File > Export app categories writes a new `.json` file using format
+Settings > App Categories > Export app categories writes a new `.json` file using format
 `activelogbook-categories`, version 1. Export is read-only and uses a consistent
 read transaction. It never overwrites an existing file; publication uses a unique
 owned staging file in the chosen directory. A failure can leave a private-data
