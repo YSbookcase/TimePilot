@@ -8,6 +8,17 @@ namespace TimePilot.Tests;
 
 public sealed class CurrentFirstForegroundPreviewTests
 {
+    [Theory]
+    [InlineData(false, @"C:\sandbox\timepilot.db", false)]
+    [InlineData(true, null, false)]
+    [InlineData(true, "timepilot.db", false)]
+    [InlineData(true, @"C:\other\timepilot.db", false)]
+    [InlineData(true, @"c:/sandbox/timepilot.db", true)]
+    public void SharedImportRequiresADevelopmentLaunchAndTheExactDatabase(bool development, string? configured, bool expected)
+    {
+        Assert.Equal(expected, TimePilot.WinForms.Form1.IsSharedDataImportEnabled(development, @"C:\sandbox\timepilot.db", configured));
+    }
+
     [Fact]
     public void FilterPartitionsALargePreviewOnlyOnce()
     {
@@ -352,6 +363,16 @@ public sealed class CurrentFirstForegroundPreviewTests
                     Assert.Empty(readOnlyPreview.Controls.Find("applyForegroundImport", true));
                     Assert.Empty(readOnlyPreview.Controls.Find("createForegroundImportTestDb", true));
                 }
+                using (var sharedApply = new CurrentFirstForegroundPreviewForm(fullPreview, english,
+                    viewState: new(false, 0, CreateSafetyBackup: false), applyDatabase: @"C:\sandbox\timepilot.db",
+                    safetyBackupDirectory: @"C:\sandbox\backups", requireSafetyBackup: true))
+                {
+                    sharedApply.Show();
+                    var required = Find<CheckBox>(sharedApply, "createPreImportSafetyBackup");
+                    Assert.True(required.Checked);
+                    Assert.False(required.Enabled);
+                    Assert.True(sharedApply.ViewState.CreateSafetyBackup);
+                }
                 var row = new ForegroundPreviewRow("editor", start, start.AddHours(1),
                     new(1, ForegroundImportDecision.SameAppOverlapSkipped, []),
                     new(1, ForegroundImportDecision.AddEdges, [new(start, start.AddMinutes(15))]));
@@ -496,8 +517,10 @@ public sealed class CurrentFirstForegroundPreviewTests
         if (failure is not null) ExceptionDispatchInfo.Capture(failure).Throw();
     }
 
-    [Fact]
-    public void PreviewShowsAnalysisProgressWithoutClosingAndKeepsResultsOnFailure()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PreviewReanalysisPreservesSafetyBackupPolicy(bool requireSafetyBackup)
     {
         Exception? failure = null;
         var thread = new Thread(() =>
@@ -518,11 +541,13 @@ public sealed class CurrentFirstForegroundPreviewTests
                 var pending = new TaskCompletionSource<CurrentFirstForegroundPreview>(TaskCreationOptions.RunContinuationsAsynchronously);
                 var calls = 0;
                 using var form = new CurrentFirstForegroundPreviewForm(preview, en: true,
+                    viewState: new(false, 0, CreateSafetyBackup: false),
                     reanalyze: requested =>
                     {
                         Assert.Null(requested);
                         return ++calls == 1 ? pending.Task : Task.FromException<CurrentFirstForegroundPreview>(new IOException("analysis failed"));
-                    }, applyDatabase: @"C:\RestoreSandbox\timepilot.db");
+                    }, applyDatabase: @"C:\RestoreSandbox\timepilot.db",
+                    safetyBackupDirectory: @"C:\RestoreSandbox\backups", requireSafetyBackup: requireSafetyBackup);
                 form.Show();
                 var handle = form.Handle;
                 var filter = Find<ComboBox>(form, "foregroundImportFilter");
@@ -530,11 +555,20 @@ public sealed class CurrentFirstForegroundPreviewTests
                 var apply = Find<Button>(form, "applyForegroundImport");
                 var progress = Find<ProgressBar>(form, "importAnalysisProgress");
                 var status = Find<Label>(form, "importAnalysisStatus");
+                var safetyBackup = Find<CheckBox>(form, "createPreImportSafetyBackup");
+                void AssertBackupPolicy()
+                {
+                    Assert.Equal(requireSafetyBackup, safetyBackup.Checked);
+                    Assert.Equal(!requireSafetyBackup, safetyBackup.Enabled);
+                    Assert.Equal(requireSafetyBackup, form.ViewState.CreateSafetyBackup);
+                }
+                AssertBackupPolicy();
                 Find<Button>(form, "clearImportPeriod").PerformClick();
                 Assert.True(form.Visible && progress.Visible);
                 Assert.Equal(ProgressBarStyle.Marquee, progress.Style);
                 Assert.Contains("Analyzing", status.Text);
                 Assert.False(apply.Enabled || filter.Enabled);
+                Assert.False(safetyBackup.Enabled);
                 Assert.Equal("original", Find<DataGridView>(form, "foregroundImportGrid").Rows[0].Cells[0].Value);
                 form.Close();
                 Assert.True(form.Visible);
@@ -547,12 +581,14 @@ public sealed class CurrentFirstForegroundPreviewTests
                 Assert.Equal(1, filter.SelectedIndex);
                 Assert.Equal("updated", Find<DataGridView>(form, "foregroundImportGrid").Rows[0].Cells[0].Value);
                 Assert.False(Find<Button>(form, "clearImportPeriod").Visible);
+                AssertBackupPolicy();
 
                 Find<Button>(form, "refreshForegroundImportPreview").PerformClick();
                 Assert.Equal(2, calls);
                 Assert.Contains("previous results", status.Text);
                 Assert.False(progress.Visible);
                 Assert.True(form.Visible && apply.Enabled);
+                AssertBackupPolicy();
                 Assert.Equal("updated", Find<DataGridView>(form, "foregroundImportGrid").Rows[0].Cells[0].Value);
             }
             catch (Exception ex) { failure = ex; }
