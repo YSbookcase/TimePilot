@@ -336,6 +336,20 @@ namespace TimePilot.WinForms.KYS24
             public static string AutomaticBackupCopies(int count) => current.Preferences.AutomaticBackupCopies(count);
             public static string AutomaticBackupPrivacy => current.Preferences.AutomaticBackupPrivacy;
             public static string AutomaticBackupNeverRun => current.Preferences.AutomaticBackupNeverRun;
+            public static string AutomaticBackupPolicy => CurrentLanguage == UiLanguage.English
+                ? "While the app is open, backs up changed data at most once per day."
+                : "앱 실행 중에만 확인하며, 데이터가 바뀌면 하루 최대 한 번 백업합니다.";
+            public static string AutomaticBackupHistory => CurrentLanguage == UiLanguage.English
+                ? "Automatic backup history" : "자동 백업 결과";
+            public static string AutomaticBackupChecking => CurrentLanguage == UiLanguage.English
+                ? "Checking automatic backup..." : "자동 백업 확인 중...";
+            public static string AutomaticBackupNoSchedule => CurrentLanguage == UiLanguage.English
+                ? "Next check: not scheduled" : "다음 확인: 예정 없음";
+            public static string AutomaticBackupNextCheckPending => CurrentLanguage == UiLanguage.English
+                ? "Next check: pending" : "다음 확인: 대기 중";
+            public static string AutomaticBackupNextCheck(DateTimeOffset at) => CurrentLanguage == UiLanguage.English
+                ? $"Next check (estimated): {at.ToLocalTime():yyyy-MM-dd HH:mm}"
+                : $"다음 확인 예정: {at.ToLocalTime():yyyy-MM-dd HH:mm}";
             public static string AutomaticBackupLastSuccess(DateTimeOffset at, string path) =>
                 current.Preferences.AutomaticBackupLastSuccess(at, path);
             public static string AutomaticBackupLastFailure(DateTimeOffset at, string error) =>

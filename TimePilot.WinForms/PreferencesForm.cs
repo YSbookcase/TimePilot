@@ -29,6 +29,8 @@ namespace TimePilot.WinForms
         private readonly Button openAutomaticBackupFolderButton = new();
         private readonly NumericUpDown automaticBackupRetentionNumeric = new();
         private readonly Label automaticBackupCopiesLabel = new();
+        private readonly Label automaticBackupNextCheckLabel = new();
+        private readonly TextBox automaticBackupHistoryTextBox = new();
         private readonly Button openDataFolderButton = new();
         private readonly Button deploymentDiagnosticsButton = new();
         private readonly Button clearUsageDataButton = new();
@@ -52,10 +54,6 @@ namespace TimePilot.WinForms
             AutomaticBackupEnabled = settings.AutomaticBackupEnabled;
             AutomaticBackupDirectory = settings.AutomaticBackupDirectory;
             AutomaticBackupRetentionCount = settings.AutomaticBackupRetentionCount;
-            AutomaticBackupLastSuccessAt = settings.AutomaticBackupLastSuccessAt;
-            AutomaticBackupLastPath = settings.AutomaticBackupLastPath;
-            AutomaticBackupLastFailureAt = settings.AutomaticBackupLastFailureAt;
-            AutomaticBackupLastError = settings.AutomaticBackupLastError;
 
             InitializeComponent();
             ConfigureLanguageControls();
@@ -63,6 +61,7 @@ namespace TimePilot.WinForms
             ConfigureStartupControls();
             ConfigureProcessRuntimeControls();
             ConfigureAutomaticBackupControls();
+            UpdateAutomaticBackupStatus(settings, null, false);
         }
 
         public int IdleThresholdMinutes { get; private set; }
@@ -95,14 +94,6 @@ namespace TimePilot.WinForms
 
         public int AutomaticBackupRetentionCount { get; private set; }
 
-        private DateTimeOffset? AutomaticBackupLastSuccessAt { get; }
-
-        private string? AutomaticBackupLastPath { get; }
-
-        private DateTimeOffset? AutomaticBackupLastFailureAt { get; }
-
-        private string? AutomaticBackupLastError { get; }
-
         private void InitializeComponent()
         {
             var idleThresholdLabel = new Label();
@@ -119,7 +110,7 @@ namespace TimePilot.WinForms
             var automaticBackupFolderLabel = new Label();
             var automaticBackupRetentionLabel = new Label();
             var automaticBackupPrivacyLabel = new Label();
-            var automaticBackupStatusLabel = new Label();
+            var automaticBackupPolicyLabel = new Label();
             var dataManagementGroupBox = new GroupBox();
             var dataManagementLabel = new Label();
 
@@ -132,7 +123,7 @@ namespace TimePilot.WinForms
 
             tabControl.Location = new Point(10, 10);
             tabControl.Name = "preferencesTabControl";
-            tabControl.Size = new Size(450, 490);
+            tabControl.Size = new Size(450, 535);
             tabControl.TabPages.Add(generalTabPage);
             tabControl.TabPages.Add(dataTabPage);
 
@@ -303,10 +294,12 @@ namespace TimePilot.WinForms
             automaticBackupGroupBox.Controls.Add(automaticBackupRetentionNumeric);
             automaticBackupGroupBox.Controls.Add(automaticBackupCopiesLabel);
             automaticBackupGroupBox.Controls.Add(automaticBackupPrivacyLabel);
-            automaticBackupGroupBox.Controls.Add(automaticBackupStatusLabel);
+            automaticBackupGroupBox.Controls.Add(automaticBackupPolicyLabel);
+            automaticBackupGroupBox.Controls.Add(automaticBackupNextCheckLabel);
+            automaticBackupGroupBox.Controls.Add(automaticBackupHistoryTextBox);
             automaticBackupGroupBox.Location = new Point(10, 12);
             automaticBackupGroupBox.Name = "automaticBackupGroupBox";
-            automaticBackupGroupBox.Size = new Size(410, 225);
+            automaticBackupGroupBox.Size = new Size(410, 310);
             automaticBackupGroupBox.TabIndex = 5;
             automaticBackupGroupBox.TabStop = false;
             automaticBackupGroupBox.Text = UiText.Preferences.AutomaticBackupGroup;
@@ -358,18 +351,28 @@ namespace TimePilot.WinForms
             automaticBackupPrivacyLabel.Size = new Size(376, 34);
             automaticBackupPrivacyLabel.Text = UiText.Preferences.AutomaticBackupPrivacy;
 
-            automaticBackupStatusLabel.AutoEllipsis = true;
-            automaticBackupStatusLabel.ForeColor = SystemColors.GrayText;
-            automaticBackupStatusLabel.Location = new Point(16, 181);
-            automaticBackupStatusLabel.Size = new Size(376, 32);
-            automaticBackupStatusLabel.Text = BuildAutomaticBackupStatusText();
+            automaticBackupPolicyLabel.Location = new Point(16, 177);
+            automaticBackupPolicyLabel.Size = new Size(376, 30);
+            automaticBackupPolicyLabel.Text = UiText.Preferences.AutomaticBackupPolicy;
+
+            automaticBackupNextCheckLabel.Name = "automaticBackupNextCheckLabel";
+            automaticBackupNextCheckLabel.Location = new Point(16, 209);
+            automaticBackupNextCheckLabel.Size = new Size(376, 18);
+
+            automaticBackupHistoryTextBox.Name = "automaticBackupHistoryTextBox";
+            automaticBackupHistoryTextBox.AccessibleName = UiText.Preferences.AutomaticBackupHistory;
+            automaticBackupHistoryTextBox.Location = new Point(16, 229);
+            automaticBackupHistoryTextBox.Size = new Size(376, 72);
+            automaticBackupHistoryTextBox.Multiline = true;
+            automaticBackupHistoryTextBox.ReadOnly = true;
+            automaticBackupHistoryTextBox.ScrollBars = ScrollBars.Vertical;
 
             dataManagementGroupBox.Controls.Add(dataManagementLabel);
             dataManagementGroupBox.Controls.Add(openDataFolderButton);
             dataManagementGroupBox.Controls.Add(deploymentDiagnosticsButton);
             dataManagementGroupBox.Controls.Add(clearUsageDataButton);
             dataManagementGroupBox.Controls.Add(backupRemovalButton);
-            dataManagementGroupBox.Location = new Point(10, 247);
+            dataManagementGroupBox.Location = new Point(10, 332);
             dataManagementGroupBox.Name = "dataManagementGroupBox";
             dataManagementGroupBox.Size = new Size(410, 142);
             dataManagementGroupBox.TabIndex = 6;
@@ -407,7 +410,7 @@ namespace TimePilot.WinForms
             backupRemovalButton.Click += (_, _) => BackupRemovalRequested?.Invoke(this, EventArgs.Empty);
 
             sponsorLinkLabel.AutoSize = true;
-            sponsorLinkLabel.Location = new Point(10, 408);
+            sponsorLinkLabel.Location = new Point(10, 479);
             sponsorLinkLabel.Name = "sponsorLinkLabel";
             sponsorLinkLabel.Size = new Size(120, 15);
             sponsorLinkLabel.TabStop = true;
@@ -416,7 +419,7 @@ namespace TimePilot.WinForms
 
             okButton.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
             okButton.DialogResult = DialogResult.OK;
-            okButton.Location = new Point(294, 518);
+            okButton.Location = new Point(294, 563);
             okButton.Name = "okButton";
             okButton.Size = new Size(75, 27);
             okButton.Text = UiText.Common.Save;
@@ -424,13 +427,13 @@ namespace TimePilot.WinForms
 
             cancelButton.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
             cancelButton.DialogResult = DialogResult.Cancel;
-            cancelButton.Location = new Point(375, 518);
+            cancelButton.Location = new Point(375, 563);
             cancelButton.Name = "cancelButton";
             cancelButton.Size = new Size(75, 27);
             cancelButton.Text = UiText.Common.Cancel;
 
             resetPreferencesButton.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
-            resetPreferencesButton.Location = new Point(20, 518);
+            resetPreferencesButton.Location = new Point(20, 563);
             resetPreferencesButton.Name = "resetPreferencesButton";
             resetPreferencesButton.Size = new Size(150, 27);
             resetPreferencesButton.Text = UiText.Preferences.ResetSettings;
@@ -439,7 +442,7 @@ namespace TimePilot.WinForms
             AcceptButton = okButton;
             CancelButton = cancelButton;
             AutoScaleMode = AutoScaleMode.Font;
-            ClientSize = new Size(470, 565);
+            ClientSize = new Size(470, 610);
             generalTabPage.Controls.Add(languageLabel);
             generalTabPage.Controls.Add(languageComboBox);
             generalTabPage.Controls.Add(idleThresholdLabel);
@@ -593,22 +596,26 @@ namespace TimePilot.WinForms
             UpdateAutomaticBackupControls();
         }
 
-        private string BuildAutomaticBackupStatusText()
+        internal void UpdateAutomaticBackupStatus(AppSettings savedSettings, DateTimeOffset? nextCheckAt, bool isRunning)
         {
-            if (AutomaticBackupLastFailureAt is { } failureAt
-                && !string.IsNullOrWhiteSpace(AutomaticBackupLastError)
-                && (AutomaticBackupLastSuccessAt is null || failureAt > AutomaticBackupLastSuccessAt))
-            {
-                return UiText.Preferences.AutomaticBackupLastFailure(failureAt, AutomaticBackupLastError);
-            }
+            automaticBackupNextCheckLabel.Text = isRunning
+                ? UiText.Preferences.AutomaticBackupChecking
+                : !savedSettings.AutomaticBackupEnabled || string.IsNullOrWhiteSpace(savedSettings.AutomaticBackupDirectory)
+                    ? UiText.Preferences.AutomaticBackupNoSchedule
+                    : nextCheckAt is { } at
+                        ? UiText.Preferences.AutomaticBackupNextCheck(at)
+                        : UiText.Preferences.AutomaticBackupNextCheckPending;
 
-            if (AutomaticBackupLastSuccessAt is { } successAt
-                && !string.IsNullOrWhiteSpace(AutomaticBackupLastPath))
-            {
-                return UiText.Preferences.AutomaticBackupLastSuccess(successAt, AutomaticBackupLastPath);
-            }
+            var results = new List<string>();
+            if (savedSettings.AutomaticBackupLastFailureAt is { } failureAt)
+                results.Add(UiText.Preferences.AutomaticBackupLastFailure(failureAt, savedSettings.AutomaticBackupLastError ?? ""));
+            if (savedSettings.AutomaticBackupLastSuccessAt is { } successAt)
+                results.Add(UiText.Preferences.AutomaticBackupLastSuccess(successAt, savedSettings.AutomaticBackupLastPath ?? ""));
 
-            return UiText.Preferences.AutomaticBackupNeverRun;
+            var history = results.Count == 0 ? UiText.Preferences.AutomaticBackupNeverRun : string.Join("\n", results);
+            history = history.ReplaceLineEndings(Environment.NewLine);
+            if (automaticBackupHistoryTextBox.Text != history)
+                automaticBackupHistoryTextBox.Text = history;
         }
 
         private void OnAutomaticBackupSettingChanged(object? sender, EventArgs e)

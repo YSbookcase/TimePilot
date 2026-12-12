@@ -5,6 +5,8 @@ namespace TimePilot.WinForms
 {
     public partial class Form1
     {
+        private event Action? AutomaticBackupStatusChanged;
+
         private async Task TryRunAutomaticBackupAsync(bool forceCheck = false)
         {
             var now = DateTimeOffset.UtcNow;
@@ -21,12 +23,14 @@ namespace TimePilot.WinForms
                 || !settings.AutomaticBackupEnabled
                 || string.IsNullOrWhiteSpace(settings.AutomaticBackupDirectory))
             {
+                AutomaticBackupStatusChanged?.Invoke();
                 return;
             }
 
             isAutomaticBackupRunning = true;
             try
             {
+                AutomaticBackupStatusChanged?.Invoke();
                 var backupDirectory = settings.AutomaticBackupDirectory;
                 var retentionCount = settings.AutomaticBackupRetentionCount;
                 var lastSuccessAt = settings.AutomaticBackupLastSuccessAt;
@@ -58,6 +62,7 @@ namespace TimePilot.WinForms
             finally
             {
                 isAutomaticBackupRunning = false;
+                AutomaticBackupStatusChanged?.Invoke();
             }
         }
     }
