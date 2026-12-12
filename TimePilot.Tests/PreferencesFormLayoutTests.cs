@@ -35,7 +35,7 @@ namespace TimePilot.Tests
 
                     var tabControl = Assert.Single(form.Controls.OfType<TabControl>());
                     Assert.Equal(2, tabControl.TabPages.Count);
-                    Assert.Equal(new Size(470, 642), form.ClientSize);
+                    Assert.Equal(new Size(470, 565), form.ClientSize);
 
                     var generalTab = tabControl.TabPages[0];
                     var dataTab = tabControl.TabPages[1];
@@ -58,31 +58,39 @@ namespace TimePilot.Tests
 
                     var next = Assert.IsType<Label>(
                         Assert.Single(backupGroup.Controls.Find("automaticBackupNextCheckLabel", false)));
-                    var history = Assert.IsType<TextBox>(
-                        Assert.Single(backupGroup.Controls.Find("automaticBackupHistoryTextBox", false)));
-                    Assert.True(history.ReadOnly);
+                    var result = Assert.IsType<LinkLabel>(
+                        Assert.Single(backupGroup.Controls.Find("automaticBackupResultLink", false)));
+                    var help = Assert.IsType<Button>(
+                        Assert.Single(backupGroup.Controls.Find("automaticBackupHelpButton", false)));
+                    Assert.Equal("?", help.Text);
+                    Assert.Contains(UiText.Preferences.AutomaticBackupModesHelp, form.GetAutomaticBackupDetails(help));
+                    Assert.Contains(UiText.Preferences.AutomaticBackupPrivacy, form.GetAutomaticBackupDetails(help));
                     Assert.Equal(UiText.Preferences.AutomaticBackupNextCheckPending, next.Text);
-                    Assert.Equal(UiText.Preferences.AutomaticBackupNeverRun, history.Text);
+                    Assert.Equal(UiText.Preferences.AutomaticBackupNeverRun, result.Text);
+                    Assert.False(result.TabStop);
 
                     var backupAt = new DateTimeOffset(2026, 6, 1, 9, 0, 0, TimeSpan.Zero);
                     settings.RecordAutomaticBackupSuccess(backupAt, "previous.zip");
                     settings.RecordAutomaticBackupFailure(backupAt.AddHours(1), "Drive unavailable");
                     form.UpdateAutomaticBackupStatus(settings, backupAt.AddHours(2), false);
                     Assert.Equal(UiText.Preferences.AutomaticBackupNextCheck(backupAt.AddHours(2)), next.Text);
-                    Assert.Contains("previous.zip", history.Text);
-                    Assert.Contains("Drive unavailable", history.Text);
+                    Assert.Equal(UiText.Preferences.AutomaticBackupLastFailure(backupAt.AddHours(1)), result.Text);
+                    Assert.True(result.TabStop);
+                    Assert.Contains("previous.zip", form.GetAutomaticBackupDetails(result));
+                    Assert.Contains("Drive unavailable", form.GetAutomaticBackupDetails(result));
 
                     form.UpdateAutomaticBackupStatus(settings, backupAt.AddHours(2), true);
                     Assert.Equal(UiText.Preferences.AutomaticBackupChecking, next.Text);
                     settings.RecordAutomaticBackupSuccess(backupAt.AddHours(2), "new.zip");
                     form.UpdateAutomaticBackupStatus(settings, backupAt.AddHours(3), false);
-                    Assert.Contains("new.zip", history.Text);
-                    Assert.DoesNotContain("Drive unavailable", history.Text);
+                    Assert.Equal(UiText.Preferences.AutomaticBackupLastSuccess(backupAt.AddHours(2)), result.Text);
+                    Assert.Contains("new.zip", form.GetAutomaticBackupDetails(result));
+                    Assert.DoesNotContain("Drive unavailable", form.GetAutomaticBackupDetails(result));
 
                     settings.SetAutomaticBackup(false, settings.AutomaticBackupDirectory, 14);
                     form.UpdateAutomaticBackupStatus(settings, backupAt.AddHours(3), false);
                     Assert.Equal(UiText.Preferences.AutomaticBackupNoSchedule, next.Text);
-                    Assert.Contains("new.zip", history.Text);
+                    Assert.Contains("new.zip", form.GetAutomaticBackupDetails(result));
 
                     var mode = Assert.IsType<ComboBox>(
                         Assert.Single(backupGroup.Controls.Find("automaticBackupModeComboBox", false)));
@@ -91,8 +99,10 @@ namespace TimePilot.Tests
                     var enabled = Assert.IsType<CheckBox>(
                         Assert.Single(backupGroup.Controls.Find("automaticBackupCheckBox", false)));
                     Assert.Equal(0, mode.SelectedIndex);
+                    Assert.Equal(UiText.Preferences.AutomaticBackupModeAutomatic, mode.SelectedItem);
                     Assert.False(time.Enabled);
                     mode.SelectedIndex = 1;
+                    Assert.Equal(UiText.Preferences.AutomaticBackupModeScheduled, mode.SelectedItem);
                     Assert.True(time.Enabled);
                     enabled.Checked = false;
                     Assert.False(mode.Enabled);

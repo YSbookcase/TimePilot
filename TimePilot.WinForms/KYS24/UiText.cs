@@ -338,14 +338,22 @@ namespace TimePilot.WinForms.KYS24
             public static string AutomaticBackupNeverRun => current.Preferences.AutomaticBackupNeverRun;
             public static string AutomaticBackupMode => CurrentLanguage == UiLanguage.English ? "Run mode" : "실행 방식";
             public static string AutomaticBackupModeAutomatic => CurrentLanguage == UiLanguage.English
-                ? "Once daily (automatic)" : "하루 1회 자동";
+                ? "No set time" : "시각 지정 안 함";
             public static string AutomaticBackupModeScheduled => CurrentLanguage == UiLanguage.English
-                ? "Daily at set time" : "매일 지정 시각";
+                ? "After a set time" : "지정 시각 이후";
             public static string AutomaticBackupLocalTime => CurrentLanguage == UiLanguage.English
                 ? "Daily time (local)" : "매일 실행 시각 (현지 시각)";
             public static string AutomaticBackupPolicy => CurrentLanguage == UiLanguage.English
                 ? "While the app is open, backs up changed data at most once per day."
                 : "앱 실행 중에만 확인하며, 데이터가 바뀌면 하루 최대 한 번 백업합니다.";
+            public static string AutomaticBackupHelp => CurrentLanguage == UiLanguage.English
+                ? "Automatic backup help" : "자동 백업 도움말";
+            public static string AutomaticBackupCheckHelp => CurrentLanguage == UiLanguage.English
+                ? "The next check uses the saved settings and may not create a ZIP. The retention count applies only to automatic backup ZIPs."
+                : "다음 확인 시각은 저장된 설정 기준이며, 확인할 때마다 ZIP이 만들어지는 것은 아닙니다. 보관 개수는 자동 백업 ZIP에만 적용됩니다.";
+            public static string AutomaticBackupModesHelp => CurrentLanguage == UiLanguage.English
+                ? "No set time: checks on startup and periodically while the app runs, regardless of the time of day.\nAfter a set time: waits until the selected local time each day. If the app was closed then, it checks when you open it later that day."
+                : "시각 지정 안 함: 하루 중 시각에 관계없이 앱을 시작할 때와 실행 중 주기적으로 확인합니다.\n지정 시각 이후: 매일 설정한 시각 전에는 확인하지 않습니다. 그때 앱이 꺼져 있었다면 같은 날 다시 열 때 확인합니다.";
             public static string AutomaticBackupHistory => CurrentLanguage == UiLanguage.English
                 ? "Automatic backup history" : "자동 백업 결과";
             public static string AutomaticBackupChecking => CurrentLanguage == UiLanguage.English
@@ -355,12 +363,12 @@ namespace TimePilot.WinForms.KYS24
             public static string AutomaticBackupNextCheckPending => CurrentLanguage == UiLanguage.English
                 ? "Next check: pending" : "다음 확인: 대기 중";
             public static string AutomaticBackupNextCheck(DateTimeOffset at) => CurrentLanguage == UiLanguage.English
-                ? $"Next check (saved schedule): {at.ToLocalTime():yyyy-MM-dd HH:mm}"
-                : $"다음 확인 예정 (저장된 설정): {at.ToLocalTime():yyyy-MM-dd HH:mm}";
-            public static string AutomaticBackupLastSuccess(DateTimeOffset at, string path) =>
-                current.Preferences.AutomaticBackupLastSuccess(at, path);
-            public static string AutomaticBackupLastFailure(DateTimeOffset at, string error) =>
-                current.Preferences.AutomaticBackupLastFailure(at, error);
+                ? $"Next check: {at.ToLocalTime():yyyy-MM-dd HH:mm}"
+                : $"다음 확인 예정: {at.ToLocalTime():yyyy-MM-dd HH:mm}";
+            public static string AutomaticBackupLastSuccess(DateTimeOffset at) =>
+                current.Preferences.AutomaticBackupLastSuccess(at);
+            public static string AutomaticBackupLastFailure(DateTimeOffset at) =>
+                current.Preferences.AutomaticBackupLastFailure(at);
             public static string AutomaticBackupFolderRequired => current.Preferences.AutomaticBackupFolderRequired;
             public static string AutomaticBackupFolderMustBeExternal =>
                 current.Preferences.AutomaticBackupFolderMustBeExternal;
@@ -775,8 +783,8 @@ namespace TimePilot.WinForms.KYS24
                         AutomaticBackupCopies: count => $"{count}개",
                         AutomaticBackupPrivacy: "선택한 외부 폴더에 개인 사용 기록이 포함된 ZIP 파일이 저장됩니다.",
                         AutomaticBackupNeverRun: "아직 자동 백업을 만들지 않았습니다.",
-                        AutomaticBackupLastSuccess: (at, path) => $"최근 성공: {at.ToLocalTime():yyyy-MM-dd HH:mm}\n{path}",
-                        AutomaticBackupLastFailure: (at, error) => $"최근 실패: {at.ToLocalTime():yyyy-MM-dd HH:mm}\n{error}",
+                        AutomaticBackupLastSuccess: at => $"최근 성공: {at.ToLocalTime():yyyy-MM-dd HH:mm}",
+                        AutomaticBackupLastFailure: at => $"최근 실패: {at.ToLocalTime():yyyy-MM-dd HH:mm}",
                         AutomaticBackupFolderRequired: "자동 백업을 사용하려면 백업 폴더를 선택하세요.",
                         AutomaticBackupFolderMustBeExternal: "자동 백업 폴더는 앱 데이터 폴더 밖에 있어야 합니다.",
                         AutomaticBackupFolderDialogDescription: "ActiveLogbook 자동 백업을 저장할 외부 폴더를 선택하세요.",
@@ -1144,8 +1152,8 @@ namespace TimePilot.WinForms.KYS24
                         AutomaticBackupCopies: count => count == 1 ? "1 backup" : $"{count} backups",
                         AutomaticBackupPrivacy: "ZIP files containing private usage records are saved in the selected external folder.",
                         AutomaticBackupNeverRun: "No automatic backup has been created yet.",
-                        AutomaticBackupLastSuccess: (at, path) => $"Last success: {at.ToLocalTime():yyyy-MM-dd HH:mm}\n{path}",
-                        AutomaticBackupLastFailure: (at, error) => $"Last failure: {at.ToLocalTime():yyyy-MM-dd HH:mm}\n{error}",
+                        AutomaticBackupLastSuccess: at => $"Last success: {at.ToLocalTime():yyyy-MM-dd HH:mm}",
+                        AutomaticBackupLastFailure: at => $"Last failure: {at.ToLocalTime():yyyy-MM-dd HH:mm}",
                         AutomaticBackupFolderRequired: "Select a backup folder to enable automatic backup.",
                         AutomaticBackupFolderMustBeExternal: "The automatic backup folder must be outside the application data folder.",
                         AutomaticBackupFolderDialogDescription: "Select an external folder for ActiveLogbook automatic backups.",
@@ -1473,8 +1481,8 @@ namespace TimePilot.WinForms.KYS24
             Func<int, string> AutomaticBackupCopies,
             string AutomaticBackupPrivacy,
             string AutomaticBackupNeverRun,
-            Func<DateTimeOffset, string, string> AutomaticBackupLastSuccess,
-            Func<DateTimeOffset, string, string> AutomaticBackupLastFailure,
+            Func<DateTimeOffset, string> AutomaticBackupLastSuccess,
+            Func<DateTimeOffset, string> AutomaticBackupLastFailure,
             string AutomaticBackupFolderRequired,
             string AutomaticBackupFolderMustBeExternal,
             string AutomaticBackupFolderDialogDescription,
