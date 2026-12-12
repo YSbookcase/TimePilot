@@ -7,6 +7,48 @@ namespace TimePilot.Tests
     public sealed class AutomaticBackupServiceTests
     {
         [Fact]
+        public void ScheduledCatchUpCreatesOneBackupAndReopenDoesNotDuplicateIt()
+        {
+            var paths = CreateTestPaths();
+            try
+            {
+                CreateValidDatabase(paths.DatabasePath);
+                var sourceBefore = File.ReadAllBytes(paths.DatabasePath);
+                var settingsPath = Path.Combine(paths.DataDirectory, "settings.json");
+                var settings = AppSettings.Load(settingsPath);
+                settings.SetAutomaticBackup(true, paths.BackupDirectory, 14, localMinute: 9 * 60);
+                var now = new DateTimeOffset(2026, 12, 13, 11, 0, 0, TimeZoneInfo.Local.GetUtcOffset(
+                    new DateTime(2026, 12, 13, 11, 0, 0)));
+                File.SetLastWriteTimeUtc(paths.DatabasePath, now.AddHours(-2).UtcDateTime);
+                var service = new AutomaticBackupService(paths.DataDirectory);
+
+                var early = now.AddHours(-3);
+                Assert.False(AutomaticBackupSchedule.Plan(early, settings.AutomaticBackupLocalMinute,
+                    TimeZoneInfo.Local, TimeSpan.FromHours(1), settings.AutomaticBackupLastFailureAt).ShouldCheck);
+                Assert.False(Directory.Exists(paths.BackupDirectory));
+
+                Assert.True(AutomaticBackupSchedule.Plan(now, settings.AutomaticBackupLocalMinute,
+                    TimeZoneInfo.Local, TimeSpan.FromHours(1), settings.AutomaticBackupLastFailureAt).ShouldCheck);
+                var result = service.CreateIfDue(paths.BackupDirectory, 14, now, null);
+                Assert.Equal(AutomaticBackupResultKind.Created, result.Kind);
+                Assert.True(new DataBackupService(paths.DataDirectory).InspectBackup(result.BackupPath!).HasDatabase);
+                settings.RecordAutomaticBackupSuccess(now, result.BackupPath!);
+
+                settings = AppSettings.Load(settingsPath);
+                File.SetLastWriteTimeUtc(paths.DatabasePath, now.AddMinutes(1).UtcDateTime);
+                var reopened = service.CreateIfDue(paths.BackupDirectory, 14, now.AddMinutes(5),
+                    settings.AutomaticBackupLastSuccessAt);
+                Assert.Equal(AutomaticBackupResultKind.SkippedAlreadyCreatedToday, reopened.Kind);
+                Assert.Single(Directory.GetFiles(paths.BackupDirectory, "*.zip"));
+                Assert.Equal(sourceBefore, File.ReadAllBytes(paths.DatabasePath));
+            }
+            finally
+            {
+                DeleteTestRoot(paths.Root);
+            }
+        }
+
+        [Fact]
         public void CreateIfDue_CreatesValidatedBackupAndAppliesRetentionPolicy()
         {
             var paths = CreateTestPaths();

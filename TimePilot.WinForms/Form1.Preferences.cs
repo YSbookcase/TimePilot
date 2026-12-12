@@ -31,8 +31,20 @@ namespace TimePilot.WinForms
             var allowStartupChanges = !AppDataPaths.IsDevelopmentDataDirectory;
             using var form = new PreferencesForm(settings, effectiveStartupEnabled, allowStartupChanges);
             form.BackupRemovalRequested += (_, _) => ShowBackupRemovalDialog(form);
-            if (form.ShowDialog(this) != DialogResult.OK)
-                return;
+            void RefreshAutomaticBackupStatus() =>
+                form.UpdateAutomaticBackupStatus(settings, nextAutomaticBackupCheckAt, isAutomaticBackupRunning);
+
+            RefreshAutomaticBackupStatus();
+            AutomaticBackupStatusChanged += RefreshAutomaticBackupStatus;
+            try
+            {
+                if (form.ShowDialog(this) != DialogResult.OK)
+                    return;
+            }
+            finally
+            {
+                AutomaticBackupStatusChanged -= RefreshAutomaticBackupStatus;
+            }
 
             settings.SetIdleThresholdMinutes(form.IdleThresholdMinutes);
             var languageChanged = settings.UiLanguage != form.UiLanguage;
@@ -86,7 +98,8 @@ namespace TimePilot.WinForms
             settings.SetAutomaticBackup(
                 form.AutomaticBackupEnabled,
                 form.AutomaticBackupDirectory,
-                form.AutomaticBackupRetentionCount);
+                form.AutomaticBackupRetentionCount,
+                form.AutomaticBackupLocalMinute);
             nextAutomaticBackupCheckAt = null;
             if (settings.AutomaticBackupEnabled && !form.ClearUsageDataRequested)
                 _ = TryRunAutomaticBackupAsync(forceCheck: true);
