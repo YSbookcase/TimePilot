@@ -165,6 +165,7 @@ namespace TimePilot.WinForms
 
             SystemEvents.SessionSwitch += OnSystemSessionSwitch;
             SystemEvents.PowerModeChanged += OnSystemPowerModeChanged;
+            SystemEvents.TimeChanged += OnSystemTimeChanged;
             SystemEvents.SessionEnding += OnSystemSessionEnding;
             systemEventHandlersRegistered = true;
         }
@@ -176,6 +177,7 @@ namespace TimePilot.WinForms
 
             SystemEvents.SessionSwitch -= OnSystemSessionSwitch;
             SystemEvents.PowerModeChanged -= OnSystemPowerModeChanged;
+            SystemEvents.TimeChanged -= OnSystemTimeChanged;
             SystemEvents.SessionEnding -= OnSystemSessionEnding;
             systemEventHandlersRegistered = false;
         }
@@ -210,6 +212,32 @@ namespace TimePilot.WinForms
             };
 
             RecordWindowsSystemEvent(eventType, e.Mode.ToString());
+            if (e.Mode == PowerModes.Resume)
+                QueueScheduledBackupCheck();
+        }
+
+        private void OnSystemTimeChanged(object? sender, EventArgs e) => QueueScheduledBackupCheck();
+
+        private void QueueScheduledBackupCheck()
+        {
+            if (!IsHandleCreated)
+                return;
+
+            try
+            {
+                BeginInvoke(new Action(() =>
+                {
+                    if (isClosing || settings.AutomaticBackupLocalMinute is null)
+                        return;
+
+                    TimeZoneInfo.ClearCachedData();
+                    _ = TryRunAutomaticBackupAsync(forceCheck: true);
+                }));
+            }
+            catch (InvalidOperationException)
+            {
+                // The form can close between the handle check and the dispatch.
+            }
         }
 
         private void OnSystemSessionEnding(object sender, SessionEndingEventArgs e)

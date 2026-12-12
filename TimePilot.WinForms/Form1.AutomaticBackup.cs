@@ -7,15 +7,21 @@ namespace TimePilot.WinForms
     {
         private event Action? AutomaticBackupStatusChanged;
 
+        private (bool ShouldCheck, DateTimeOffset NextCheckAt) PlanAutomaticBackup(DateTimeOffset now) =>
+            AutomaticBackupSchedule.Plan(now, settings.AutomaticBackupLocalMinute, TimeZoneInfo.Local,
+                AutomaticBackupCheckInterval, settings.AutomaticBackupLastFailureAt);
+
         private async Task TryRunAutomaticBackupAsync(bool forceCheck = false)
         {
             var now = DateTimeOffset.UtcNow;
             if (!forceCheck && nextAutomaticBackupCheckAt is { } nextCheck && now < nextCheck)
                 return;
 
-            nextAutomaticBackupCheckAt = now + AutomaticBackupCheckInterval;
+            var plan = PlanAutomaticBackup(now);
+            nextAutomaticBackupCheckAt = plan.NextCheckAt;
             if (isClosing
                 || isAutomaticBackupRunning
+                || !plan.ShouldCheck
                 || isBackupRemovalOpen
                 || isCategoryTransferOpen
                 || isExportRunning
@@ -23,6 +29,14 @@ namespace TimePilot.WinForms
                 || !settings.AutomaticBackupEnabled
                 || string.IsNullOrWhiteSpace(settings.AutomaticBackupDirectory))
             {
+                if (plan.ShouldCheck && settings.AutomaticBackupLocalMinute is not null
+                    && settings.AutomaticBackupEnabled && !string.IsNullOrWhiteSpace(settings.AutomaticBackupDirectory)
+                    && !isClosing)
+                {
+                    var retryAt = now.AddMinutes(1);
+                    if (retryAt < plan.NextCheckAt)
+                        nextAutomaticBackupCheckAt = retryAt;
+                }
                 AutomaticBackupStatusChanged?.Invoke();
                 return;
             }
@@ -52,7 +66,10 @@ namespace TimePilot.WinForms
                 Debug.WriteLine($"Automatic backup failed: {ex}");
                 try
                 {
-                    settings.RecordAutomaticBackupFailure(DateTimeOffset.UtcNow, ex.Message);
+                    var failedAt = DateTimeOffset.UtcNow;
+                    settings.RecordAutomaticBackupFailure(failedAt, ex.Message);
+                    if (settings.AutomaticBackupLocalMinute is not null)
+                        nextAutomaticBackupCheckAt = PlanAutomaticBackup(failedAt).NextCheckAt;
                 }
                 catch (Exception settingsException)
                 {

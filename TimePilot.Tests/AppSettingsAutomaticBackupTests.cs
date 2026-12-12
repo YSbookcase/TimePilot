@@ -17,7 +17,8 @@ namespace TimePilot.Tests
             try
             {
                 var settings = AppSettings.Load(settingsPath);
-                settings.SetAutomaticBackup(true, backupDirectory, 7);
+                Assert.Null(settings.AutomaticBackupLocalMinute);
+                settings.SetAutomaticBackup(true, backupDirectory, 7, localMinute: 8 * 60 + 37);
                 settings.RecordAutomaticBackupSuccess(completedAt, backupPath);
 
                 var reloaded = AppSettings.Load(settingsPath);
@@ -25,6 +26,7 @@ namespace TimePilot.Tests
                 Assert.True(reloaded.AutomaticBackupEnabled);
                 Assert.Equal(backupDirectory, reloaded.AutomaticBackupDirectory);
                 Assert.Equal(7, reloaded.AutomaticBackupRetentionCount);
+                Assert.Equal(8 * 60 + 37, reloaded.AutomaticBackupLocalMinute);
                 Assert.Equal(completedAt, reloaded.AutomaticBackupLastSuccessAt);
                 Assert.Equal(backupPath, reloaded.AutomaticBackupLastPath);
                 Assert.Null(reloaded.AutomaticBackupLastFailureAt);

@@ -65,6 +65,8 @@ namespace TimePilot.WinForms.KYS24
 
         public int AutomaticBackupRetentionCount { get; set; } = DefaultAutomaticBackupRetentionCount;
 
+        public int? AutomaticBackupLocalMinute { get; private set; }
+
         public DateTimeOffset? AutomaticBackupLastSuccessAt { get; set; }
 
         public string? AutomaticBackupLastPath { get; set; }
@@ -190,6 +192,8 @@ namespace TimePilot.WinForms.KYS24
                     MinAutomaticBackupRetentionCount,
                     MaxAutomaticBackupRetentionCount);
                 settings.AutomaticBackupLastSuccessAt = persisted?.AutomaticBackupLastSuccessAt;
+                settings.AutomaticBackupLocalMinute =
+                    AutomaticBackupSchedule.NormalizeLocalMinute(persisted?.AutomaticBackupLocalMinute);
                 settings.AutomaticBackupLastPath = NormalizeNullableText(persisted?.AutomaticBackupLastPath);
                 settings.AutomaticBackupLastFailureAt = persisted?.AutomaticBackupLastFailureAt;
                 settings.AutomaticBackupLastError = NormalizeNullableText(persisted?.AutomaticBackupLastError);
@@ -249,6 +253,7 @@ namespace TimePilot.WinForms.KYS24
                 settings.AutomaticBackupEnabled = DefaultAutomaticBackupEnabled;
                 settings.AutomaticBackupDirectory = null;
                 settings.AutomaticBackupRetentionCount = DefaultAutomaticBackupRetentionCount;
+                settings.AutomaticBackupLocalMinute = null;
                 settings.AutomaticBackupLastSuccessAt = null;
                 settings.AutomaticBackupLastPath = null;
                 settings.AutomaticBackupLastFailureAt = null;
@@ -308,6 +313,7 @@ namespace TimePilot.WinForms.KYS24
                     MinAutomaticBackupRetentionCount,
                     MaxAutomaticBackupRetentionCount),
                 AutomaticBackupLastSuccessAt = AutomaticBackupLastSuccessAt,
+                AutomaticBackupLocalMinute = AutomaticBackupSchedule.NormalizeLocalMinute(AutomaticBackupLocalMinute),
                 AutomaticBackupLastPath = NormalizeNullableText(AutomaticBackupLastPath),
                 AutomaticBackupLastFailureAt = AutomaticBackupLastFailureAt,
                 AutomaticBackupLastError = NormalizeNullableText(AutomaticBackupLastError),
@@ -360,6 +366,7 @@ namespace TimePilot.WinForms.KYS24
             AutomaticBackupDirectory = persisted.AutomaticBackupDirectory;
             AutomaticBackupRetentionCount = persisted.AutomaticBackupRetentionCount;
             AutomaticBackupLastSuccessAt = persisted.AutomaticBackupLastSuccessAt;
+            AutomaticBackupLocalMinute = persisted.AutomaticBackupLocalMinute;
             AutomaticBackupLastPath = persisted.AutomaticBackupLastPath;
             AutomaticBackupLastFailureAt = persisted.AutomaticBackupLastFailureAt;
             AutomaticBackupLastError = persisted.AutomaticBackupLastError;
@@ -475,9 +482,10 @@ namespace TimePilot.WinForms.KYS24
             Save();
         }
 
-        public void SetAutomaticBackup(bool isEnabled, string? directory, int retentionCount)
+        public void SetAutomaticBackup(bool isEnabled, string? directory, int retentionCount, int? localMinute = null)
         {
             AutomaticBackupEnabled = isEnabled;
+            AutomaticBackupLocalMinute = AutomaticBackupSchedule.NormalizeLocalMinute(localMinute);
             AutomaticBackupDirectory = NormalizeNullableText(directory);
             AutomaticBackupRetentionCount = Math.Clamp(
                 retentionCount,
@@ -754,6 +762,8 @@ namespace TimePilot.WinForms.KYS24
             public string? AutomaticBackupDirectory { get; set; }
 
             public int AutomaticBackupRetentionCount { get; set; } = DefaultAutomaticBackupRetentionCount;
+
+            public int? AutomaticBackupLocalMinute { get; set; }
 
             public DateTimeOffset? AutomaticBackupLastSuccessAt { get; set; }
 
