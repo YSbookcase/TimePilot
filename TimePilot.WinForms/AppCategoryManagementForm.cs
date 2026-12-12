@@ -11,6 +11,8 @@ namespace TimePilot.WinForms
         private readonly UiLanguage language;
         private readonly AppIconCache appIconCache;
         private readonly AppExecutableMetadataCache appExecutableMetadataCache;
+        private readonly Func<Form, Task<bool>> importCategories;
+        private readonly Func<Form, Task> exportCategories;
         private readonly ComboBox filterComboBox = new();
         private readonly ComboBox filterCategoryComboBox = new();
         private readonly TextBox searchTextBox = new();
@@ -23,6 +25,8 @@ namespace TimePilot.WinForms
         private readonly Button importantCriteriaButton = new();
         private readonly Button refreshButton = new();
         private readonly Button searchWebButton = new();
+        private readonly Button importCategoriesButton = new() { Name = "importCategoriesButton", AutoSize = true };
+        private readonly Button exportCategoriesButton = new() { Name = "exportCategoriesButton", AutoSize = true };
         private readonly Button closeButton = new();
         private readonly Label guidanceLabel = new();
         private readonly Label statusLabel = new();
@@ -51,6 +55,7 @@ namespace TimePilot.WinForms
         private bool isRightClickInProgress;
         private bool isApplyingColumnVisibility;
         private bool isLoadingData;
+        private bool isTransferringCategories;
         private bool initialLoadStarted;
         private int? selectionAnchorRowIndex;
 
@@ -59,13 +64,17 @@ namespace TimePilot.WinForms
             AppSettings settings,
             UiLanguage language,
             AppIconCache appIconCache,
-            AppExecutableMetadataCache appExecutableMetadataCache)
+            AppExecutableMetadataCache appExecutableMetadataCache,
+            Func<Form, Task<bool>> importCategories,
+            Func<Form, Task> exportCategories)
         {
             this.storage = storage;
             this.settings = settings;
             this.language = language;
             this.appIconCache = appIconCache;
             this.appExecutableMetadataCache = appExecutableMetadataCache;
+            this.importCategories = importCategories;
+            this.exportCategories = exportCategories;
 
             InitializeComponent();
             Shown += OnShown;
@@ -101,7 +110,8 @@ namespace TimePilot.WinForms
             var filterLabel = new Label();
             var searchLabel = new Label();
             var assignLabel = new Label();
-            var bottomPanel = new FlowLayoutPanel();
+            var bottomPanel = new TableLayoutPanel();
+            var footerActions = new FlowLayoutPanel();
 
             SuspendLayout();
 
@@ -265,12 +275,16 @@ namespace TimePilot.WinForms
             ApplySavedColumnVisibility();
 
             bottomPanel.Dock = DockStyle.Bottom;
-            bottomPanel.FlowDirection = FlowDirection.LeftToRight;
+            bottomPanel.ColumnCount = 2;
+            bottomPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            bottomPanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             bottomPanel.Height = 48;
             bottomPanel.Padding = new Padding(12, 8, 12, 8);
 
-            statusLabel.AutoSize = true;
-            statusLabel.Margin = new Padding(0, 8, 12, 0);
+            statusLabel.Dock = DockStyle.Fill;
+            statusLabel.AutoEllipsis = true;
+            statusLabel.TextAlign = ContentAlignment.MiddleLeft;
+            statusLabel.Margin = new Padding(0, 0, 12, 0);
             statusLabel.ForeColor = SystemColors.GrayText;
             statusLabel.Text = "";
 
@@ -278,8 +292,17 @@ namespace TimePilot.WinForms
             closeButton.Width = 84;
             closeButton.DialogResult = DialogResult.OK;
             closeButton.Anchor = AnchorStyles.Right;
-            bottomPanel.Controls.Add(statusLabel);
-            bottomPanel.Controls.Add(closeButton);
+            var transferText = new CategoryImportText(language);
+            importCategoriesButton.Text = transferText.Title;
+            importCategoriesButton.Click += async (_, _) => await ImportCategoriesAsync();
+            exportCategoriesButton.Text = transferText.ExportTitle;
+            exportCategoriesButton.Click += async (_, _) => await ExportCategoriesAsync();
+            footerActions.AutoSize = true;
+            footerActions.WrapContents = false;
+            footerActions.Margin = Padding.Empty;
+            footerActions.Controls.AddRange([importCategoriesButton, exportCategoriesButton, closeButton]);
+            bottomPanel.Controls.Add(statusLabel, 0, 0);
+            bottomPanel.Controls.Add(footerActions, 1, 0);
 
             loadingOverlay.BackColor = SystemColors.Window;
             loadingOverlay.BorderStyle = BorderStyle.FixedSingle;
@@ -485,6 +508,39 @@ namespace TimePilot.WinForms
             await LoadDataAsync(loadCategories: false);
         }
 
+        internal Task ImportCategoriesAsync() => RunCategoryTransferAsync(async () =>
+        {
+            if (!await importCategories(this) || IsDisposed) return;
+            lastCategoryChange = null;
+            CategoriesChanged = true;
+            await LoadDataAsync();
+        });
+
+        internal Task ExportCategoriesAsync() => RunCategoryTransferAsync(() => exportCategories(this));
+
+        private async Task RunCategoryTransferAsync(Func<Task> transfer)
+        {
+            if (isLoadingData || isTransferringCategories) return;
+            isTransferringCategories = true;
+            UpdateManagementControls();
+            try
+            {
+                await transfer();
+            }
+            finally
+            {
+                isTransferringCategories = false;
+                if (!IsDisposed) UpdateManagementControls();
+            }
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            if (isTransferringCategories && e.CloseReason == CloseReason.UserClosing)
+                e.Cancel = true;
+            base.OnFormClosing(e);
+        }
+
         private async void OnManageCategoriesButtonClick(object? sender, EventArgs e)
         {
             using var form = new AppCategoryEditorForm(storage, language);
@@ -553,21 +609,7 @@ namespace TimePilot.WinForms
         private void SetLoadingState(bool loading)
         {
             isLoadingData = loading;
-            UseWaitCursor = loading;
-            appsGrid.Enabled = !loading;
-            filterComboBox.Enabled = !loading;
-            filterCategoryComboBox.Enabled = !loading
-                && (filterComboBox.SelectedItem as string ?? UncategorizedText) == SpecificCategoryText;
-            searchTextBox.Enabled = !loading;
-            showFileInfoCheckBox.Enabled = !loading;
-            assignCategoryComboBox.Enabled = !loading;
-            applyCategoryButton.Enabled = !loading;
-            clearCategoryButton.Enabled = !loading;
-            applyRecommendationButton.Enabled = !loading;
-            manageCategoriesButton.Enabled = !loading;
-            importantCriteriaButton.Enabled = !loading;
-            refreshButton.Enabled = !loading;
-            searchWebButton.Enabled = !loading;
+            UpdateManagementControls();
             loadingOverlay.Visible = loading;
             loadingProgressBar.MarqueeAnimationSpeed = loading ? 30 : 0;
             if (loading)
@@ -580,6 +622,19 @@ namespace TimePilot.WinForms
                 PositionLoadingOverlay();
                 loadingOverlay.BringToFront();
             }
+        }
+
+        private void UpdateManagementControls()
+        {
+            var enabled = !isLoadingData && !isTransferringCategories;
+            UseWaitCursor = isLoadingData;
+            appsGrid.Enabled = filterComboBox.Enabled = searchTextBox.Enabled = showFileInfoCheckBox.Enabled = enabled;
+            filterCategoryComboBox.Enabled = enabled
+                && (filterComboBox.SelectedItem as string ?? UncategorizedText) == SpecificCategoryText;
+            assignCategoryComboBox.Enabled = applyCategoryButton.Enabled = clearCategoryButton.Enabled = enabled;
+            applyRecommendationButton.Enabled = manageCategoriesButton.Enabled = importantCriteriaButton.Enabled = enabled;
+            refreshButton.Enabled = searchWebButton.Enabled = importCategoriesButton.Enabled = exportCategoriesButton.Enabled = enabled;
+            closeButton.Enabled = !isTransferringCategories;
         }
 
         private void OnImportantCriteriaButtonClick(object? sender, EventArgs e)
@@ -722,7 +777,7 @@ namespace TimePilot.WinForms
         {
             var rows = allRows.AsEnumerable();
             var selectedFilter = filterComboBox.SelectedItem as string ?? UncategorizedText;
-            filterCategoryComboBox.Enabled = !isLoadingData && selectedFilter == SpecificCategoryText;
+            filterCategoryComboBox.Enabled = !isLoadingData && !isTransferringCategories && selectedFilter == SpecificCategoryText;
 
             if (selectedFilter == UncategorizedText)
                 rows = rows.Where(x => x.PrimaryCategoryId is null);
@@ -995,7 +1050,7 @@ namespace TimePilot.WinForms
         {
             if (keyData == (Keys.Control | Keys.Z) && ActiveControl is not TextBoxBase)
             {
-                UndoLastCategoryChange();
+                if (!isLoadingData && !isTransferringCategories) UndoLastCategoryChange();
                 return true;
             }
 

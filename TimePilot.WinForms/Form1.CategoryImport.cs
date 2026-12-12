@@ -2,24 +2,24 @@ namespace TimePilot.WinForms;
 
 public partial class Form1
 {
-    private async void OnImportAppCategoriesMenuItemClick(object? sender, EventArgs e)
+    private async Task<bool> ImportAppCategoriesAsync(Form owner)
     {
-        if (storage is null || isExportRunning || isAutomaticBackupRunning || isCategoryTransferOpen || isBackupRemovalOpen) return;
         var text = new CategoryImportText(settings.UiLanguage);
+        if (!CanStartAppCategoryTransfer(owner, text.Title)) return false;
         using var file = new OpenFileDialog { DefaultExt = "json", Filter = text.ImportFilter, Title = text.Title };
-        if (file.ShowDialog(this) != DialogResult.OK) return;
         isCategoryTransferOpen = true;
         using var progress = new OperationProgressForm(text.Title, text.Analyzing);
         try
         {
+            if (file.ShowDialog(owner) != DialogResult.OK) return false;
             SetExportRunning(true, text.Analyzing);
-            progress.ShowCentered(this);
+            progress.ShowCentered(owner);
             var service = new CategoryImportService(AppDataPaths.DatabasePath);
             var path = file.FileName;
             var plan = await Task.Run(() => service.Preview(path));
             progress.Close();
             SetExportRunning(false, null);
-            if (isClosing || IsDisposed) return;
+            if (isClosing || IsDisposed || owner.IsDisposed) return false;
             using var preview = new CategoryImportForm(plan, settings.UiLanguage, async (approvedPlan, createBackup, overwriteApproved) =>
             {
                 var wasEnabled = sampleTimer.Enabled;
@@ -45,20 +45,27 @@ public partial class Form1
                     if (wasEnabled && !isClosing && !IsDisposed) sampleTimer.Start();
                 }
             });
-            preview.ShowDialog(this);
+            preview.ShowDialog(owner);
             if (preview.Applied)
             {
-                try { RefreshViews(DateTimeOffset.UtcNow); }
+                try
+                {
+                    InvalidateCategoryDependentViewCaches();
+                    RefreshViews(DateTimeOffset.UtcNow);
+                }
                 catch (Exception ex)
                 {
-                    CenteredMessageDialog.Show(this, text.RefreshFailed(ex.Message), text.Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    if (!owner.IsDisposed)
+                        CenteredMessageDialog.Show(owner, text.RefreshFailed(ex.Message), text.Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
             }
+            return preview.Applied;
         }
         catch (Exception ex)
         {
-            if (!isClosing && !IsDisposed)
-                CenteredMessageDialog.Show(this, text.Failed(ex.Message), text.Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            if (!isClosing && !IsDisposed && !owner.IsDisposed)
+                CenteredMessageDialog.Show(owner, text.Failed(ex.Message), text.Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return false;
         }
         finally
         {
@@ -66,5 +73,16 @@ public partial class Form1
             isCategoryTransferOpen = false;
             if (!IsDisposed) { SetExportRunning(false, null); ClearExportStatus(); }
         }
+    }
+
+    private bool CanStartAppCategoryTransfer(Form owner, string title)
+    {
+        if (storage is null || isClosing || owner.IsDisposed) return false;
+        if (!isExportRunning && !isAutomaticBackupRunning && !isCategoryTransferOpen && !isBackupRemovalOpen) return true;
+        CenteredMessageDialog.Show(owner, settings.UiLanguage == UiLanguage.English
+            ? "Another data operation is running. Try again when it finishes."
+            : "다른 데이터 작업이 진행 중입니다. 작업이 끝난 뒤 다시 시도해 주세요.", title,
+            MessageBoxButtons.OK, MessageBoxIcon.Information);
+        return false;
     }
 }

@@ -21,38 +21,23 @@ namespace TimePilot.Tests
         }
 
         [Fact]
-        public void CategoryImportMenuUsesItsOwnAction()
+        public void CategoryManagementRemainsUnderSettingsAndIsSeparateFromFileRestore()
         {
             using var menuStrip = CreateMenuStrip();
-            var imported = false;
+            var opened = false;
             var restored = false;
+            var raw = false;
             var actions = CreateActions() with
             {
                 RestoreDataBackup = (_, _) => restored = true,
-                ImportAppCategories = (_, _) => imported = true
-            };
-            _ = new MainMenuController(CreateControls(menuStrip), actions);
-            FindMenuItem(menuStrip, "importAppCategoriesMenuItem").PerformClick();
-            Assert.True(imported);
-            Assert.False(restored);
-        }
-
-        [Fact]
-        public void CategoryExportMenuUsesItsOwnActionWithoutRawDataExportOrRestore()
-        {
-            using var menuStrip = CreateMenuStrip();
-            var exported = false;
-            var raw = false;
-            var restored = false;
-            var actions = CreateActions() with
-            {
-                ExportAppCategories = (_, _) => exported = true,
                 ExportRawData = (_, _) => raw = true,
-                RestoreDataBackup = (_, _) => restored = true
+                AppCategoryManagement = (_, _) => opened = true
             };
             _ = new MainMenuController(CreateControls(menuStrip), actions);
-            FindMenuItem(menuStrip, "exportAppCategoriesMenuItem").PerformClick();
-            Assert.True(exported);
+            var management = FindMenuItem(menuStrip, "appCategoryManagementMenuItem");
+            Assert.Equal("settingsMenuItem", management.OwnerItem?.Name);
+            management.PerformClick();
+            Assert.True(opened);
             Assert.False(raw);
             Assert.False(restored);
         }
@@ -69,8 +54,6 @@ namespace TimePilot.Tests
                 "Export Raw Data",
                 "Create Backup",
                 "Restore Backup",
-                "Import App Categories",
-                "Export App Categories",
                 "Exit",
                 "Settings",
                 "Preferences",
@@ -84,8 +67,6 @@ namespace TimePilot.Tests
             Assert.Equal("File", FindMenuItem(menuStrip, "fileMenuItem").Text);
             Assert.Equal("App Categories", FindMenuItem(menuStrip, "appCategoryManagementMenuItem").Text);
             Assert.Equal("About", FindMenuItem(menuStrip, "aboutMenuItem").Text);
-            Assert.Equal("Import App Categories", FindMenuItem(menuStrip, "importAppCategoriesMenuItem").Text);
-            Assert.Equal("Export App Categories", FindMenuItem(menuStrip, "exportAppCategoriesMenuItem").Text);
         }
 
         [Fact]
@@ -123,8 +104,7 @@ namespace TimePilot.Tests
             Assert.False(FindMenuItem(menuStrip, "exportRawDataMenuItem").Enabled);
             Assert.False(FindMenuItem(menuStrip, "createDataBackupMenuItem").Enabled);
             Assert.False(FindMenuItem(menuStrip, "restoreDataBackupMenuItem").Enabled);
-            Assert.False(FindMenuItem(menuStrip, "importAppCategoriesMenuItem").Enabled);
-            Assert.False(FindMenuItem(menuStrip, "exportAppCategoriesMenuItem").Enabled);
+            Assert.False(FindMenuItem(menuStrip, "appCategoryManagementMenuItem").Enabled);
         }
 
         [Fact]
@@ -163,8 +143,6 @@ namespace TimePilot.Tests
                 "exportRawDataMenuItem",
                 "createDataBackupMenuItem",
                 "restoreDataBackupMenuItem",
-                "importAppCategoriesMenuItem",
-                "exportAppCategoriesMenuItem",
                 "exitMenuItem");
             var settings = CreateMenu("settingsMenuItem",
                 "preferencesMenuItem",
@@ -203,8 +181,6 @@ namespace TimePilot.Tests
                 FindMenuItem(menuStrip, "exportRawDataMenuItem"),
                 FindMenuItem(menuStrip, "createDataBackupMenuItem"),
                 FindMenuItem(menuStrip, "restoreDataBackupMenuItem"),
-                FindMenuItem(menuStrip, "importAppCategoriesMenuItem"),
-                FindMenuItem(menuStrip, "exportAppCategoriesMenuItem"),
                 FindMenuItem(menuStrip, "exitMenuItem"),
                 FindMenuItem(menuStrip, "settingsMenuItem"),
                 FindMenuItem(menuStrip, "preferencesMenuItem"),
@@ -232,8 +208,6 @@ namespace TimePilot.Tests
             EventHandler noOp = (_, _) => { };
             return new MainMenuActions(
                 exportCsv ?? noOp,
-                noOp,
-                noOp,
                 noOp,
                 noOp,
                 noOp,
