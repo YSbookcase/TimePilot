@@ -48,14 +48,15 @@ namespace TimePilot.WinForms
 
             var previewState = new ForegroundPreviewViewState(false, 0);
             var allowCurrentImport = IsForegroundImportSandbox;
+            var allowFullPreview = AppDataPaths.IsDevelopmentDataDirectory;
             using var session = new CurrentFirstForegroundPreviewSession(backupZip, AppDataPaths.DatabasePath, AppDataPaths.SettingsPath,
-                includeIdle: allowCurrentImport, includeProcess: allowCurrentImport, includeRecorder: allowCurrentImport);
+                includeIdle: allowFullPreview, includeProcess: allowFullPreview, includeRecorder: allowFullPreview);
             if (isClosing || IsDisposed || storage is null) return;
             using var restoreModeChoiceForm = new RestoreModeChoiceForm(settings.UiLanguage, plan, allowKeepLater: true,
                 previewCurrentImport: owner => OpenImportPreviewAsync(owner), allowCurrentImport: allowCurrentImport,
                 restoreFromBackup: owner => RestoreFromBackupAsync(owner, service, backupZip),
                 restoreKeepLater: owner => ApplyKeepLaterRestoreAsync(owner, backupZip),
-                previewCurrentImportForPeriod: allowCurrentImport ? OpenPeriodPreviewAsync : null)
+                previewCurrentImportForPeriod: allowFullPreview ? OpenPeriodPreviewAsync : null)
             {
                 Icon = Icon
             };
@@ -63,7 +64,7 @@ namespace TimePilot.WinForms
 
             async Task<RestoreAttemptOutcome> OpenImportPreviewAsync(Form owner, BackupImportPeriod? initialPeriod = null)
             {
-                var result = await PreviewCurrentForegroundImportAsync(owner, session, previewState, allowCurrentImport, initialPeriod);
+                var result = await PreviewCurrentForegroundImportAsync(owner, session, previewState, allowCurrentImport, allowFullPreview, initialPeriod);
                 previewState = result.ViewState;
                 return result.Outcome;
             }
@@ -184,7 +185,7 @@ namespace TimePilot.WinForms
 
         private async Task<(ForegroundPreviewViewState ViewState, RestoreAttemptOutcome Outcome)> PreviewCurrentForegroundImportAsync(Form owner,
             CurrentFirstForegroundPreviewSession session, ForegroundPreviewViewState viewState, bool allowCurrentImport,
-            BackupImportPeriod? initialPeriod)
+            bool allowFullPreview, BackupImportPeriod? initialPeriod)
         {
             var language = settings.UiLanguage;
             var english = language == UiLanguage.English;
@@ -200,7 +201,7 @@ namespace TimePilot.WinForms
                 }
                 var evidence = initialPeriod is null ? await Task.Run(() => session.Analyze())
                     : await AnalyzeWithProgressAsync(initialPeriod, refresh: false);
-                var destinationPolicy = AppDataPaths.IsDevelopmentDataDirectory ? BackupRemovalPreparation.ForCurrentApp() : null;
+                var destinationPolicy = allowCurrentImport ? BackupRemovalPreparation.ForCurrentApp() : null;
                 var applyDatabase = allowCurrentImport ? AppDataPaths.DatabasePath : null;
                 var safetyBackupDirectory = applyDatabase is null ? null : Path.Combine(AppDataPaths.BackupDirectory, "before-import");
                 while (!owner.IsDisposed && !isClosing)
@@ -211,7 +212,7 @@ namespace TimePilot.WinForms
                         {
                             evidence = await Task.Run(() => session.AnalyzePeriod(period, refresh: true));
                             return evidence.Preview;
-                        }, applyDatabase: applyDatabase, safetyBackupDirectory: safetyBackupDirectory);
+                        }, applyDatabase: applyDatabase, safetyBackupDirectory: safetyBackupDirectory, allowFullPreview: allowFullPreview);
                     var action = form.ShowDialog(owner);
                     viewState = form.ViewState;
                     if (owner.IsDisposed || isClosing) break;
