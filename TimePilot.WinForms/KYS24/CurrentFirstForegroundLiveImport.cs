@@ -15,8 +15,11 @@ internal static class CurrentFirstForegroundLiveImport
 {
     public static ForegroundLiveImportResult Apply(string backupSnapshot, string currentDatabase,
         CurrentFirstForegroundPreview approvedPreview, ForegroundOverlapPolicy policy, string? safetyBackupDirectory = null,
-        IProgress<DataBackupProgressStage>? backupProgress = null)
+        IProgress<DataBackupProgressStage>? backupProgress = null, bool requireSafetyBackup = false)
     {
+        if (requireSafetyBackup && string.IsNullOrWhiteSpace(safetyBackupDirectory))
+            throw new ForegroundImportBackupException(null, new ArgumentException("A safety backup folder is required."));
+
         var binding = approvedPreview.Binding ?? throw new InvalidOperationException("Review the import preview first.");
         if (AnalysisFailed(approvedPreview))
             throw new InvalidDataException("The activity import could not be verified.");
