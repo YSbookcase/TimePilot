@@ -17,8 +17,8 @@ internal sealed class CategoryImportText(UiLanguage language)
         ? "This category-only file excludes executable paths. Apps are matched by process name only. Missing entries never clear current assignments. This is not a complete category restore."
         : "분류 전용 파일에는 실행 경로가 없어 프로세스명으로만 앱을 맞춥니다. 파일에 없는 항목은 초기화하지 않습니다. 완전한 분류 복원은 아닙니다.";
     public string Warning => English
-        ? "Keep current assignments by default, or choose file priority. Usage records and settings remain unchanged. Missing or unclassified entries never clear current assignments. Known path conflicts are skipped. A safety backup is recommended."
-        : "기본값은 현재 분류 유지이며 파일 우선도 선택할 수 있습니다. 사용 기록·시간·설정은 변경하지 않습니다. 파일에 없거나 미분류인 항목은 초기화하지 않으며 실행 경로 충돌은 건너뜁니다. 안전 백업 생성을 권장합니다.";
+        ? "Add missing classified apps without importing usage records or executable paths. Current assignments are kept by default. Known path conflicts are skipped. A safety backup is recommended."
+        : "분류된 앱이 목록에 없으면 추가하되 사용 기록이나 실행 경로는 가져오지 않습니다. 기본값은 현재 분류 유지이며, 실행 경로가 충돌하면 건너뜁니다. 안전 백업 생성을 권장합니다.";
     public string Priority => English ? "Priority" : "적용 기준";
     public string CurrentPriority => English ? "Keep current assignments (default)" : "현재 분류 유지 (기본)";
     public string FilePriority => English ? "Use file assignments" : "파일 분류 우선";
@@ -57,8 +57,8 @@ internal sealed class CategoryImportText(UiLanguage language)
         return builtin is null ? name : English ? builtin.CanonicalName : builtin.KoreanName;
     }
     public string Summary(CategoryImportPlan plan) => English
-        ? $"New categories: {plan.AddedCategories} | New assignments: {plan.AssignedApps} | Replaced assignments: {plan.ReplacedApps} (user: {plan.ReplacedUserApps}) | Colors: {plan.ChangedColors}"
-        : $"분류 추가: {plan.AddedCategories}개 | 새 지정: {plan.AssignedApps}개 | 지정 교체: {plan.ReplacedApps}개(사용자 {plan.ReplacedUserApps}개) | 색상 변경: {plan.ChangedColors}개";
+        ? $"New categories: {plan.AddedCategories} | New apps: {plan.AddedApps} | New assignments: {plan.AssignedApps} | Replaced: {plan.ReplacedApps} (user: {plan.ReplacedUserApps}) | Colors: {plan.ChangedColors}"
+        : $"분류 추가: {plan.AddedCategories}개 | 새 앱: {plan.AddedApps}개 | 새 지정: {plan.AssignedApps}개 | 지정 교체: {plan.ReplacedApps}개(사용자 {plan.ReplacedUserApps}개) | 색상 변경: {plan.ChangedColors}개";
     public string Completed(string? safetyPath) => safetyPath is null
         ? English ? "Category import completed. Usage records and settings were not restored.\nNo safety backup was created by your choice."
             : "분류 가져오기 완료. 사용 기록과 설정은 복원하지 않았습니다.\n사용자 선택에 따라 안전 백업을 생성하지 않았습니다."
@@ -86,10 +86,10 @@ internal sealed class CategoryImportText(UiLanguage language)
         (false, CategoryImportAction.KeepUser) => "사용자 지정 유지",
         (true, CategoryImportAction.KeepCurrent) => "Keep current assignment",
         (false, CategoryImportAction.KeepCurrent) => "현재 분류 유지",
-        (true, CategoryImportAction.PathConflict) => "Skip: different executable path",
-        (false, CategoryImportAction.PathConflict) => "건너뜀: 실행 경로 다름",
-        (true, CategoryImportAction.MissingApp) => "Skip: app not on this PC",
-        (false, CategoryImportAction.MissingApp) => "건너뜀: 현재 PC에 없는 앱",
+        (true, CategoryImportAction.PathConflict) => "Skip: check different executable paths",
+        (false, CategoryImportAction.PathConflict) => "건너뜀: 실행 경로 다름 (확인 필요)",
+        (true, CategoryImportAction.AddApp) => "Add app with its category",
+        (false, CategoryImportAction.AddApp) => "새 앱과 분류 추가",
         (true, CategoryImportAction.MatchCategory) => "Use existing category / color",
         (false, CategoryImportAction.MatchCategory) => "기존 분류·색상 사용",
         (true, _) => "Skip: category cannot be matched",

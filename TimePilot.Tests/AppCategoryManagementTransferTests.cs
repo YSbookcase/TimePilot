@@ -9,7 +9,7 @@ namespace TimePilot.Tests;
 public sealed class AppCategoryManagementTransferTests
 {
     [Fact]
-    public void SuccessfulImportRefreshesAssignmentsAndClearsTheEarlierUndo()
+    public void SuccessfulImportRevealsCategorizedAppsAndClearsTheEarlierUndo()
     {
         Exception? failure = null;
         var thread = new Thread(() =>
@@ -54,8 +54,10 @@ public sealed class AppCategoryManagementTransferTests
                     Assert.Single(controls.OfType<Button>(), button => button.Text == "Apply").PerformClick();
                     Assert.Equal(manual, AssignedCategory());
 
+                    filter.SelectedItem = "Uncategorized only";
                     await form.ImportCategoriesAsync();
                     Assert.Equal(manual, AssignedCategory());
+                    Assert.Equal("Uncategorized only", filter.SelectedItem);
                     acceptsImport = true;
                     var operation = form.ImportCategoriesAsync();
                     Assert.False(importButton.Enabled);

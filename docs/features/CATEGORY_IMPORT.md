@@ -59,8 +59,16 @@ path-conflict checks when both paths are known, even in file-priority mode.
   and differ (ignoring case and slash direction), the app is skipped. Missing paths
   do not prove identity; this is the documented conservative first-stage policy,
   not executable identity verification.
-- Only apps already in the current database can receive assignments. Backup-only
-  apps are shown as skipped and are not created.
+- Missing classified apps are added to the app catalog with their category.
+  Unclassified source apps are not added. New rows do not copy executable paths,
+  aliases, observations or usage sessions from the source. Existing app matching
+  and known path conflict handling are unchanged.
+- New catalog rows have empty seen timestamps until observed on this PC.
+  They are visible in app category management, not in usage summaries or
+  timelines until there are local sessions. The first matching detection sets
+  the real first/last observation time and local path on the same app ID; the
+  existing process-name identity policy applies. Startup does not seed
+  observations for rows that have not been seen.
 - By default every current assignment is retained, including `user`, `recommendation`, and
   earlier `import` assignments. Explicit `user` source is retained even with no
   category. Only unclassified, non-user apps receive an `import` assignment.
@@ -114,8 +122,9 @@ a new preview. Recording timestamps and new session rows do not invalidate a pla
 New app identities do invalidate it. SQLite rolls back all category/assignment
 changes on any apply error, including errors after category creation.
 
-Only `app_categories` insertions, approved color/updated_at changes, and the three
-`apps.primary_category_*` assignment fields are written. Aliases, exclusion flags, recommendations, usage sessions,
+Only `app_categories` insertions, approved color/updated_at changes, missing
+classified catalog rows, and the three `apps.primary_category_*` assignment
+fields are written. Aliases, exclusion flags, recommendations, usage sessions,
 durations, settings and source archives are not restored or replaced. Recording
 continues during preview. Foreground sampling pauses during safety backup/apply and
 resumes afterward; existing sessions are not ended or recreated.

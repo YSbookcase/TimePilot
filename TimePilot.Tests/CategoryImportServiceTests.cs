@@ -42,10 +42,11 @@ public sealed class CategoryImportServiceTests
         Assert.Contains(plan.Rows, r => r.Action == CategoryImportAction.KeepUser);
         Assert.Contains(plan.Rows, r => r.Action == CategoryImportAction.KeepCurrent);
         Assert.Contains(plan.Rows, r => r.Action == CategoryImportAction.PathConflict);
-        Assert.Contains(plan.Rows, r => r.Action == CategoryImportAction.MissingApp);
+        Assert.Equal(1, plan.AddedApps);
+        Assert.Contains(plan.Rows, r => r.Action == CategoryImportAction.AddApp);
         service.Apply(plan, f.Now);
         Assert.Equal(records, f.RecordSnapshot());
-        Assert.Equal(appIdentity, f.AppIdentitySnapshot());
+        Assert.Equal(appIdentity, f.AppIdentitySnapshot(excludeProcess: "missing"));
         Assert.Equal(settings, f.Hash(f.Settings));
         Assert.Equal(original, f.Hash(f.Zip));
         Assert.Equal("import", f.Scalar("SELECT source FROM app_categories WHERE name = 'Deep work';"));
@@ -58,6 +59,56 @@ public sealed class CategoryImportServiceTests
         var second = service.Preview(f.Zip);
         Assert.Equal(0, second.AddedCategories);
         Assert.Equal(0, second.AssignedApps);
+        Assert.Equal(0, second.AddedApps);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public void FreshPcImportsCatalogOnlyAndFirstDetectionReusesTheSameApp(bool json, bool runtimeFirst)
+    {
+        using var f = new CategoryImportFixture();
+        var category = f.Source.CreateCustomAppCategory("Portable category", null);
+        f.Source.SetAppPrimaryCategory(f.AddApp(f.Source, "PortableApp", @"C:\Source\PortableApp.exe"), category);
+        f.AddApp(f.Source, "unclassified", null);
+        f.BuildZip();
+        var file = json ? Path.Combine(f.Root, "categories.json") : f.Zip;
+        if (json)
+            CategoryTransferFile.Export(f.SourceDb, file, f.Now);
+        var sourceHash = f.Hash(file);
+        var before = f.RecordSnapshot();
+        var service = new CategoryImportService(f.TargetDb);
+        var plan = service.Preview(file);
+        Assert.Equal(1, plan.AddedApps);
+        Assert.Equal(0L, f.Scalar("SELECT COUNT(*) FROM apps;"));
+        service.Apply(plan, f.Now);
+
+        var app = Assert.Single(f.Target.GetAppCategoryManagementRows(f.Now));
+        Assert.Equal("Portable category", app.CategoryName);
+        Assert.Null(app.ExecutablePath);
+        Assert.Null(app.LastObservedAt);
+        Assert.Equal(0, app.ObservationCount);
+        Assert.Equal(before, f.RecordSnapshot());
+        Assert.Empty(f.Target.GetForegroundUsageForDay(f.Now));
+        Assert.False(service.Preview(file).HasChanges);
+        f.Target.Initialize(f.Now, f.Now.AddHours(-1));
+        Assert.Equal(0L, f.Scalar("SELECT COUNT(*) FROM app_observations;"));
+
+        var detectedAt = f.Now.AddMinutes(10);
+        var detected = new AppMetadata("portableapp", "Local app", @"D:\Installed\PortableApp.exe");
+        if (runtimeFirst)
+            f.Target.StartProcessRuntimeSession(detected, 42, ProcessRuntimeTrackingScope.WindowedApps, true, true, detectedAt);
+        var session = f.Target.StartForegroundSession(detected, detectedAt);
+        f.Target.EndForegroundSession(session, detectedAt.AddSeconds(10));
+        Assert.Equal(1L, f.Scalar("SELECT COUNT(*) FROM apps;"));
+        Assert.Equal(app.AppId, f.Scalar("SELECT app_id FROM foreground_sessions;"));
+        Assert.Equal(app.AppId, f.Scalar("SELECT app_id FROM app_observations;"));
+        if (runtimeFirst)
+            Assert.Equal(app.AppId, f.Scalar("SELECT app_id FROM process_runtime_sessions;"));
+        Assert.Equal(detectedAt, DateTimeOffset.Parse((string)f.Scalar("SELECT first_seen_at FROM apps;")!));
+        Assert.Equal(detected.ExecutablePath, f.Scalar("SELECT executable_path FROM apps;"));
+        Assert.Equal("Portable category", Assert.Single(f.Target.GetAppCategoryManagementRows(detectedAt)).CategoryName);
+        Assert.Equal(sourceHash, f.Hash(file));
     }
 
     [Fact]
@@ -75,15 +126,18 @@ public sealed class CategoryImportServiceTests
     }
 
     [Fact]
-    public void SqlFailureRollsBackNewCategoriesAndAssignments()
+    public void SqlFailureRollsBackNewCategoriesAppsAndAssignments()
     {
         using var f = new CategoryImportFixture();
         f.PrepareApp();
+        f.Source.SetAppPrimaryCategory(f.AddApp(f.Source, "new-app", null), f.Category(f.SourceDb, "Imported"));
+        f.BuildZip();
         f.Execute(f.TargetDb, "CREATE TRIGGER deny_import BEFORE UPDATE OF primary_category_id ON apps BEGIN SELECT RAISE(ABORT, 'Synthetic failure'); END;");
         var service = new CategoryImportService(f.TargetDb);
         var plan = service.Preview(f.Zip);
         Assert.Throws<SqliteException>(() => service.Apply(plan, f.Now));
         Assert.Equal(0L, f.Scalar("SELECT COUNT(*) FROM app_categories WHERE name='Imported';"));
+        Assert.Equal(0L, f.Scalar("SELECT COUNT(*) FROM apps WHERE process_name='new-app';"));
         Assert.Equal("none", f.Scalar("SELECT primary_category_source FROM apps WHERE process_name='test';"));
     }
 
@@ -296,12 +350,13 @@ internal sealed class CategoryImportFixture : IDisposable
     }
     public string RecordSnapshot() => string.Join("\n", new[] { "foreground_sessions", "idle_sessions", "process_runtime_sessions", "app_runtime_sessions", "system_events", "app_observations" }
         .Select(table => Snapshot("SELECT * FROM " + table + " ORDER BY id")));
-    public string AppIdentitySnapshot() => Snapshot("SELECT id, process_name, display_name, executable_path, first_seen_at, last_seen_at, user_alias, is_excluded, recommended_category_id, recommended_category_reason, recommended_category_confidence, recommended_category_updated_at FROM apps ORDER BY id;");
-    private string Snapshot(string sql)
+    public string AppIdentitySnapshot(string? excludeProcess = null) => Snapshot("SELECT id, process_name, display_name, executable_path, first_seen_at, last_seen_at, user_alias, is_excluded, recommended_category_id, recommended_category_reason, recommended_category_confidence, recommended_category_updated_at FROM apps WHERE $excludeProcess IS NULL OR process_name <> $excludeProcess ORDER BY id;", excludeProcess);
+    private string Snapshot(string sql, string? excludeProcess = null)
     {
         using var c = Connect(TargetDb);
         using var command = c.CreateCommand();
         command.CommandText = sql;
+        command.Parameters.AddWithValue("$excludeProcess", (object?)excludeProcess ?? DBNull.Value);
         using var reader = command.ExecuteReader();
         var rows = new List<object[]>();
         while (reader.Read())

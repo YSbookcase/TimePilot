@@ -131,14 +131,15 @@ internal sealed class CategoryImportForm : Form
         foreach (var row in plan.Rows.OrderBy(r => r.Action switch
         {
             CategoryImportAction.ReplaceUser => 0, CategoryImportAction.Replace => 1, CategoryImportAction.UpdateColor => 2,
-            CategoryImportAction.AddCategory => 3, CategoryImportAction.Assign => 4, _ => 10 + (int)r.Action
+            CategoryImportAction.AddCategory => 3, CategoryImportAction.AddApp => 4,
+            CategoryImportAction.Assign => 5, _ => 10 + (int)r.Action
         }))
         {
             var index = grid.Rows.Add(string.IsNullOrEmpty(row.App) ? text.CategoryRow : row.App,
                 text.Category(row.Current), text.Category(row.Backup),
-                row.AppId is null ? text.ColorValue(row.CurrentColor) : "",
-                row.AppId is null ? text.ColorValue(row.FileColor) : "", text.Action(row.Action));
-            if (row.AppId is null)
+                row.IsCategory ? text.ColorValue(row.CurrentColor) : "",
+                row.IsCategory ? text.ColorValue(row.FileColor) : "", text.Action(row.Action));
+            if (row.IsCategory)
             {
                 SetColorSwatch(grid.Rows[index].Cells[3], row.CurrentColor);
                 SetColorSwatch(grid.Rows[index].Cells[4], row.FileColor);
