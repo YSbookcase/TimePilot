@@ -112,6 +112,9 @@ state requires reopening the file. Priority/color options reset when a new dialo
 The dialog defaults to creating a verified full pre-import safety ZIP before applying.
 Choose its folder when applying; it must be outside app data, installation and
 package folders. Cancelling the picker leaves the preview open without changes.
+The picker starts in Documents the first time, then remembers its own last
+valid external folder across launches. It falls back to Documents if that
+folder is missing or no longer allowed. Automatic backup settings are separate.
 Users can explicitly uncheck the recommendation and confirm applying without one;
 the choice is not persisted. Completion shows either the safety ZIP path or that
 the user skipped backup. When selected, backup failure still blocks application

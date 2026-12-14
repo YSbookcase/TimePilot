@@ -75,19 +75,19 @@ public partial class Form1
 
     private string? ChooseCategoryImportBackupPath(Form owner, CategoryImportText text)
     {
+        var policy = BackupRemovalPreparation.ForCurrentApp();
         using var folder = new FolderBrowserDialog
         {
             Description = text.BackupFolderPrompt,
             UseDescriptionForTitle = true,
-            InitialDirectory = Directory.Exists(settings.AutomaticBackupDirectory)
-                ? settings.AutomaticBackupDirectory!
-                : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments)
+            InitialDirectory = GetCategoryImportBackupInitialDirectory(settings.LastCategoryImportBackupDirectory,
+                Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), policy)
         };
         if (folder.ShowDialog(owner) != DialogResult.OK) return null;
+        string path;
         try
         {
-            var path = Path.Combine(folder.SelectedPath, $"ActiveLogbook-full-before-category-import-{Guid.NewGuid():N}.zip");
-            return BackupRemovalPreparation.ForCurrentApp().ValidateDestination(path);
+            path = CreateCategoryImportBackupPath(folder.SelectedPath, policy);
         }
         catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException)
         {
@@ -95,7 +95,35 @@ public partial class Form1
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return null;
         }
+
+        try
+        {
+            settings.RememberCategoryImportBackupDirectory(Path.GetDirectoryName(path)!);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            System.Diagnostics.Debug.WriteLine($"Could not remember category import backup directory: {ex}");
+        }
+        return path;
     }
+
+    internal static string GetCategoryImportBackupInitialDirectory(string? remembered, string documents, BackupRemovalPreparation policy)
+    {
+        if (string.IsNullOrWhiteSpace(remembered) || !Path.IsPathFullyQualified(remembered) || !Directory.Exists(remembered))
+            return documents;
+
+        try
+        {
+            return Path.GetDirectoryName(CreateCategoryImportBackupPath(remembered, policy))!;
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException)
+        {
+            return documents;
+        }
+    }
+
+    private static string CreateCategoryImportBackupPath(string directory, BackupRemovalPreparation policy) =>
+        policy.ValidateDestination(Path.Combine(directory, $"ActiveLogbook-full-before-category-import-{Guid.NewGuid():N}.zip"));
 
     private bool CanStartAppCategoryTransfer(Form owner, string title)
     {
