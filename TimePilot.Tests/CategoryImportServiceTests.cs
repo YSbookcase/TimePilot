@@ -278,7 +278,12 @@ public sealed class CategoryImportServiceTests
         File.Delete(f.Settings);
         Assert.Throws<InvalidDataException>(() => service.ApplyWithSafetyBackup(plan, new DataBackupService(data), safety, f.Now));
         Assert.Equal(0L, f.Scalar("SELECT COUNT(*) FROM app_categories WHERE name='Imported';"));
+        var originalSafetyHash = f.Hash(safety);
         File.WriteAllText(f.Settings, "{}");
+        Assert.Throws<IOException>(() => service.ApplyWithSafetyBackup(plan, new DataBackupService(data), safety, f.Now));
+        Assert.Equal(originalSafetyHash, f.Hash(safety));
+        Assert.Equal(0L, f.Scalar("SELECT COUNT(*) FROM app_categories WHERE name='Imported';"));
+        safety = Path.Combine(f.Root, "external", "verified-safety.zip");
         service.ApplyWithSafetyBackup(plan, new DataBackupService(data), safety, f.Now);
         Assert.True(new DataBackupService(data).InspectBackup(safety).HasSettings);
         var safetyPlan = service.Preview(safety);
