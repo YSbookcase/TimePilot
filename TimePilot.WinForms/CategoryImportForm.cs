@@ -5,7 +5,8 @@ namespace TimePilot.WinForms;
 internal sealed class CategoryImportForm : Form
 {
     private readonly CategoryImportText text;
-    private readonly Func<CategoryImportPlan, bool, bool, Task<string?>> apply;
+    private readonly Func<CategoryImportPlan, string?, bool, Task<string?>> apply;
+    private readonly Func<Form, string?> chooseBackupPath;
     private readonly Func<bool> confirmWithoutBackup;
     private readonly Func<CategoryImportPlan, bool> confirmOverwrite;
     private CategoryImportPlan plan;
@@ -22,11 +23,13 @@ internal sealed class CategoryImportForm : Form
     private bool started;
     public bool Applied { get; private set; }
 
-    public CategoryImportForm(CategoryImportPlan plan, UiLanguage language, Func<CategoryImportPlan, bool, bool, Task<string?>> apply,
-        Func<bool>? confirmWithoutBackup = null, Func<CategoryImportPlan, bool>? confirmOverwrite = null)
+    public CategoryImportForm(CategoryImportPlan plan, UiLanguage language, Func<CategoryImportPlan, string?, bool, Task<string?>> apply,
+        Func<Form, string?> chooseBackupPath, Func<bool>? confirmWithoutBackup = null,
+        Func<CategoryImportPlan, bool>? confirmOverwrite = null)
     {
         text = new(language);
         this.apply = apply;
+        this.chooseBackupPath = chooseBackupPath;
         this.plan = plan;
         this.confirmWithoutBackup = confirmWithoutBackup ?? (() => CenteredMessageDialog.Show(this,
             text.SkipBackupConfirmation, text.Title, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes);
@@ -168,7 +171,13 @@ internal sealed class CategoryImportForm : Form
         var overwriteApproved = approvedPlan.RequiresOverwriteApproval;
         if (overwriteApproved && !confirmOverwrite(approvedPlan)) return;
         var shouldCreateBackup = createBackup.Checked;
-        if (!shouldCreateBackup && !confirmWithoutBackup()) return;
+        string? backupPath = null;
+        if (shouldCreateBackup)
+        {
+            backupPath = chooseBackupPath(this);
+            if (backupPath is null) return;
+        }
+        else if (!confirmWithoutBackup()) return;
         busy = true;
         started = true;
         priority.Enabled = false;
@@ -180,7 +189,7 @@ internal sealed class CategoryImportForm : Form
         status.Text = shouldCreateBackup ? text.Applying : text.ApplyingWithoutBackup;
         try
         {
-            var safetyPath = await apply(approvedPlan, shouldCreateBackup, overwriteApproved);
+            var safetyPath = await apply(approvedPlan, backupPath, overwriteApproved);
             Applied = true;
             if (!IsDisposed) status.Text = text.Completed(safetyPath);
         }

@@ -40,7 +40,7 @@ internal sealed class CategoryImportService(string databasePath)
         bool overwriteApproved = false)
     {
         RequireApproval(approved, overwriteApproved);
-        backup.CreateBackup(safetyPath, now);
+        backup.CreateBackup(safetyPath, now, overwrite: false, requireDatabase: true);
         if (!backup.InspectBackup(safetyPath).HasSettings)
             throw new InvalidDataException("The safety backup is missing settings. Categories were not imported.");
         Apply(approved, now, overwriteApproved);

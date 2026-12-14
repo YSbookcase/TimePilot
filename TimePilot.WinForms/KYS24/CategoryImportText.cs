@@ -33,9 +33,13 @@ internal sealed class CategoryImportText(UiLanguage language)
     public string Analyzing => English ? "Reading the category or backup file..." : "분류 또는 백업 파일을 확인하는 중...";
     public string Applying => English ? "Creating safety backup and applying categories..." : "안전 백업 생성 및 분류 적용 중...";
     public string ApplyingWithoutBackup => English ? "Applying categories without a safety backup..." : "안전 백업 없이 분류 적용 중...";
-    public string ApplyWithBackup => English ? "Create safety backup and apply" : "안전 백업 후 적용";
+    public string ApplyWithBackup => English ? "Choose backup folder and apply..." : "백업 폴더 선택 후 적용...";
     public string ApplyWithoutBackup => English ? "Apply without backup" : "백업 없이 적용";
-    public string CreateBackup => English ? "Create safety backup before applying (recommended)" : "적용 전 안전 백업 만들기 (권장)";
+    public string CreateBackup => English ? "Save a full backup outside app storage before applying (recommended)" : "적용 전 외부 폴더에 전체 백업 저장 (권장)";
+    public string BackupFolderPrompt => English ? "Choose an external folder for the full backup ZIP" : "전체 백업 ZIP을 저장할 외부 폴더를 선택하세요";
+    public string BackupFolderRejected(string reason) => English
+        ? $"Choose another folder outside the app's data and installation folders. Nothing was applied.\n{reason}"
+        : $"앱 데이터나 설치 폴더 밖의 다른 위치를 선택하세요. 가져오기는 적용하지 않았습니다.\n{reason}";
     public string SkipBackupConfirmation => English
         ? "Apply without creating a safety backup? Usage records and settings will remain, but there will be no new recovery backup for category changes."
         : "안전 백업을 만들지 않고 적용할까요? 사용 기록과 설정은 유지하지만, 분류 변경을 되돌릴 새 복구용 백업은 생성되지 않습니다.";

@@ -109,12 +109,14 @@ state requires reopening the file. Priority/color options reset when a new dialo
 
 ## Apply And Safety
 
-The dialog defaults to creating a verified pre-import safety ZIP before applying.
+The dialog defaults to creating a verified full pre-import safety ZIP before applying.
+Choose its folder when applying; it must be outside app data, installation and
+package folders. Cancelling the picker leaves the preview open without changes.
 Users can explicitly uncheck the recommendation and confirm applying without one;
 the choice is not persisted. Completion shows either the safety ZIP path or that
 the user skipped backup. When selected, backup failure still blocks application
-and never silently falls back to skipping. This backup is in the app's normal backup directory; it is not
-an external removal backup and may disappear on MSIX uninstall/reset. ZIPs are not
+and never silently falls back to skipping. The externally stored ZIP contains the
+pre-import database and settings; it is not a category-only undo. ZIPs are not
 encrypted and contain sensitive records. A safety ZIP can remain even when the
 subsequent import fails; normal backup management applies.
 

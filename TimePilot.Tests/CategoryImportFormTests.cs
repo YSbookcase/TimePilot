@@ -28,7 +28,14 @@ public sealed class CategoryImportFormTests
             var plan = new CategoryImportService(fixture.TargetDb).Preview(file);
             var pending = new TaskCompletionSource<string?>();
             var calls = 0;
-            using var form = new CategoryImportForm(plan, (UiLanguage)languageValue, (_, backup, _) => { Assert.True(backup); calls++; return pending.Task; });
+            string? selectedPath = null;
+            var path = Path.Combine(fixture.Root, "external", "safety.zip");
+            using var form = new CategoryImportForm(plan, (UiLanguage)languageValue, (_, backup, _) =>
+            {
+                Assert.Equal(path, backup);
+                calls++;
+                return pending.Task;
+            }, _ => selectedPath);
             var text = new CategoryImportText((UiLanguage)languageValue);
             Assert.Equal(languageValue == (int)UiLanguage.English ? "Development" : "개발", text.Category("Development"));
             form.Show();
@@ -37,9 +44,15 @@ public sealed class CategoryImportFormTests
             if (portable) Assert.Contains(text.ProcessNameOnlyWarning, Find<Label>(form, "categoryImportWarning").Text);
             var suffix = portable ? "-portable" : "";
             SaveScreenshot(form, $"category-import-{languageValue}{suffix}-preview.png");
-            var operation = form.ApplyAsync();
             var apply = Find<Button>(form, "categoryImportApply");
             var close = Find<Button>(form, "categoryImportClose");
+            Wait(form.ApplyAsync());
+            Assert.Equal(0, calls);
+            Assert.True(apply.Enabled);
+            Assert.False(form.Applied);
+
+            selectedPath = path;
+            var operation = form.ApplyAsync();
             Assert.False(apply.Enabled);
             Assert.False(close.Enabled);
             Assert.False(Find<CheckBox>(form, "categoryImportCreateBackup").Enabled);
@@ -47,7 +60,7 @@ public sealed class CategoryImportFormTests
             Assert.False(form.IsDisposed);
             Wait(form.ApplyAsync());
             Assert.Equal(1, calls);
-            pending.SetResult(Path.Combine(fixture.Root, "safety.zip"));
+            pending.SetResult(path);
             Wait(operation);
             Assert.True(form.Applied);
             Assert.False(apply.Enabled);
@@ -67,7 +80,8 @@ public sealed class CategoryImportFormTests
             fixture.PrepareApp();
             var plan = new CategoryImportService(fixture.TargetDb).Preview(fixture.Zip);
             using var form = new CategoryImportForm(plan, UiLanguage.Korean,
-                (_, _, _) => Task.FromException<string?>(new IOException("Synthetic safety backup failure")));
+                (_, _, _) => Task.FromException<string?>(new IOException("Synthetic safety backup failure")),
+                _ => Path.Combine(fixture.Root, "safety.zip"));
             form.Show();
             Wait(form.ApplyAsync());
             Assert.False(form.Applied);
@@ -89,10 +103,10 @@ public sealed class CategoryImportFormTests
             var confirmed = false;
             using var form = new CategoryImportForm(plan, UiLanguage.Korean, (_, backup, _) =>
             {
-                Assert.False(backup);
+                Assert.Null(backup);
                 calls++;
                 return Task.FromResult<string?>(null);
-            }, () => confirmed);
+            }, _ => throw new Exception("Must not choose a backup path"), () => confirmed);
             form.Show();
             Find<CheckBox>(form, "categoryImportCreateBackup").Checked = false;
             Assert.Equal(new CategoryImportText(UiLanguage.Korean).ApplyWithoutBackup, Find<Button>(form, "categoryImportApply").Text);
@@ -107,7 +121,8 @@ public sealed class CategoryImportFormTests
             Assert.Equal(1, calls);
             Assert.Equal(new CategoryImportText(UiLanguage.Korean).Completed(null), Find<TextBox>(form, "categoryImportStatus").Text);
             SaveScreenshot(form, "category-import-without-backup-complete.png");
-            using var reopened = new CategoryImportForm(plan, UiLanguage.Korean, (_, _, _) => throw new Exception("Must not apply"));
+            using var reopened = new CategoryImportForm(plan, UiLanguage.Korean, (_, _, _) => throw new Exception("Must not apply"),
+                _ => throw new Exception("Must not choose a backup path"));
             Assert.True(Find<CheckBox>(reopened, "categoryImportCreateBackup").Checked);
         });
     }
@@ -121,7 +136,8 @@ public sealed class CategoryImportFormTests
             fixture.PrepareApp();
             var plan = new CategoryImportService(fixture.TargetDb).Preview(fixture.Zip);
             var pending = new TaskCompletionSource<string?>();
-            using var form = new CategoryImportForm(plan, UiLanguage.English, (_, _, _) => pending.Task);
+            using var form = new CategoryImportForm(plan, UiLanguage.English, (_, _, _) => pending.Task,
+                _ => Path.Combine(fixture.Root, "safety.zip"));
             form.Show();
             var operation = form.ApplyAsync();
             Assert.False(Find<ComboBox>(form, "categoryImportPriority").Enabled);
@@ -152,7 +168,7 @@ public sealed class CategoryImportFormTests
             var applyCalls = 0;
             using var form = new CategoryImportForm(plan, (UiLanguage)languageValue, async (selected, backup, overwrite) =>
             {
-                Assert.False(backup);
+                Assert.Null(backup);
                 Assert.True(overwrite);
                 Assert.Equal(new CategoryImportOptions(true, true), selected.Options);
                 Assert.Equal(1, selected.ReplacedUserApps);
@@ -160,7 +176,7 @@ public sealed class CategoryImportFormTests
                 applyCalls++;
                 await Task.Run(() => service.Apply(selected, fixture.Now, overwrite));
                 return null;
-            }, () => true, selected =>
+            }, _ => throw new Exception("Must not choose a backup path"), () => true, selected =>
             {
                 Assert.Equal(1, selected.ReplacedUserApps);
                 Assert.Equal(1, selected.ChangedColors);
@@ -209,7 +225,8 @@ public sealed class CategoryImportFormTests
             fixture.BuildZip();
             var before = fixture.Hash(fixture.TargetDb);
             var plan = new CategoryImportService(fixture.TargetDb).Preview(fixture.Zip);
-            using var form = new CategoryImportForm(plan, UiLanguage.English, (_, _, _) => throw new Exception("Must not apply"));
+            using var form = new CategoryImportForm(plan, UiLanguage.English, (_, _, _) => throw new Exception("Must not apply"),
+                _ => throw new Exception("Must not choose a backup path"));
             form.Show();
             Assert.False(Find<Button>(form, "categoryImportApply").Enabled);
             Assert.False(Find<CheckBox>(form, "categoryImportCreateBackup").Enabled);
