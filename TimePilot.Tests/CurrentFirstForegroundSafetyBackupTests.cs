@@ -81,6 +81,11 @@ public sealed class CurrentFirstForegroundSafetyBackupTests
         var blocked = Path.Combine(f.Root, "not-a-directory");
         File.WriteAllText(blocked, "leave this file alone");
         var before = f.RecordSnapshot();
+        var beforeHash = f.Hash(f.TargetDb);
+        Assert.Null(Assert.Throws<ForegroundImportBackupException>(() =>
+            CurrentFirstForegroundLiveImport.Apply(approved.Capture.BackupSnapshot, f.TargetDb, approved.Preview,
+                ForegroundOverlapPolicy.SkipOverlaps, requireSafetyBackup: true)).BackupPath);
+        Assert.Equal(beforeHash, f.Hash(f.TargetDb));
         Assert.Null(Assert.Throws<ForegroundImportBackupException>(() => Apply(f, approved, blocked)).BackupPath);
         Assert.Equal(before, f.RecordSnapshot());
         Assert.Equal("leave this file alone", File.ReadAllText(blocked));
@@ -112,5 +117,5 @@ public sealed class CurrentFirstForegroundSafetyBackupTests
 
     private static ForegroundLiveImportResult Apply(CategoryImportFixture f, CapturedForegroundPreview approved, string folder) =>
         CurrentFirstForegroundLiveImport.Apply(approved.Capture.BackupSnapshot, f.TargetDb, approved.Preview,
-            ForegroundOverlapPolicy.SkipOverlaps, folder);
+            ForegroundOverlapPolicy.SkipOverlaps, folder, requireSafetyBackup: true);
 }

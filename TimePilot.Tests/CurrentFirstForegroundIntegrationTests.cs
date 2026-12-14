@@ -122,10 +122,12 @@ public sealed class CurrentFirstForegroundIntegrationTests
         var zipHash = f.Hash(f.Zip);
         var dayEnd = f.Now.AddDays(1);
         var before = f.Target.GetRuntimeCoverageForPeriod(f.Now, dayEnd, dayEnd);
+        var backupFolder = Path.Combine(f.Root, "before-shared-import");
         var result = CurrentFirstForegroundLiveImport.Apply(approved.Capture.BackupSnapshot, f.TargetDb,
-            approved.Preview, ForegroundOverlapPolicy.SkipOverlaps);
+            approved.Preview, ForegroundOverlapPolicy.SkipOverlaps, backupFolder, requireSafetyBackup: true);
 
-        Assert.Equal(new(false, appPath == "same" ? 2 : 1, 1, 1, 1, 4), result);
+        var safetyZip = Assert.Single(Directory.GetFiles(backupFolder, "*.zip"));
+        Assert.Equal(new(false, appPath == "same" ? 2 : 1, 1, 1, 1, 4, safetyZip), result);
         AssertStoredRowsUnchanged(baseline, f.RecordSnapshot());
         AssertStoredRowsUnchanged(apps, f.AppIdentitySnapshot());
         Assert.Equal(zipHash, f.Hash(f.Zip));
@@ -154,8 +156,9 @@ public sealed class CurrentFirstForegroundIntegrationTests
         var updated = session.Analyze(refresh: true);
         var dbHash = f.Hash(f.TargetDb);
         Assert.Equal(new(false, 0), CurrentFirstForegroundLiveImport.Apply(updated.Capture.BackupSnapshot, f.TargetDb,
-            updated.Preview, ForegroundOverlapPolicy.SkipOverlaps));
+            updated.Preview, ForegroundOverlapPolicy.SkipOverlaps, backupFolder, requireSafetyBackup: true));
         Assert.Equal(dbHash, f.Hash(f.TargetDb));
+        Assert.Equal(safetyZip, Assert.Single(Directory.GetFiles(backupFolder, "*.zip")));
     }
 
     [Fact]

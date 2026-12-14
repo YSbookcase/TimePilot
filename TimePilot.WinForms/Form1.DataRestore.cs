@@ -243,7 +243,7 @@ namespace TimePilot.WinForms
                         try
                         {
                             imported = await ApplyCurrentForegroundImportAsync(owner, evidence, form.Policy, applyDatabase, title, english,
-                                requireSafetyBackup || viewState.CreateSafetyBackup ? safetyBackupDirectory : null);
+                                requireSafetyBackup || viewState.CreateSafetyBackup ? safetyBackupDirectory : null, requireSafetyBackup);
                         }
                         catch (ForegroundImportBackupException ex)
                         {
@@ -304,7 +304,7 @@ namespace TimePilot.WinForms
         }
 
         private async Task<ForegroundLiveImportResult> ApplyCurrentForegroundImportAsync(Form owner, CapturedForegroundPreview approved,
-            ForegroundOverlapPolicy policy, string database, string title, bool english, string? safetyBackupDirectory)
+            ForegroundOverlapPolicy policy, string database, string title, bool english, string? safetyBackupDirectory, bool requireSafetyBackup)
         {
             if (storage is null || isClosing)
                 throw new InvalidOperationException(english ? "The current database is not available." : "현재 데이터베이스를 사용할 수 없습니다.");
@@ -334,7 +334,7 @@ namespace TimePilot.WinForms
                             english ? UiLanguage.English : UiLanguage.Korean));
                 });
                 result = await Task.Run(() => CurrentFirstForegroundLiveImport.Apply(approved.Capture.BackupSnapshot,
-                    database, approved.Preview, policy, safetyBackupDirectory, backupProgress));
+                    database, approved.Preview, policy, safetyBackupDirectory, backupProgress, requireSafetyBackup));
             }
             finally
             {
