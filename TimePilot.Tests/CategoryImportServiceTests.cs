@@ -70,7 +70,7 @@ public sealed class CategoryImportServiceTests
         using var f = new CategoryImportFixture();
         var category = f.Source.CreateCustomAppCategory("Portable category", null);
         f.Source.SetAppPrimaryCategory(f.AddApp(f.Source, "PortableApp", @"C:\Source\PortableApp.exe"), category);
-        f.AddApp(f.Source, "unclassified", null);
+        f.AddApp(f.Source, "unclassified", @"C:\Source\Unclassified.exe");
         f.BuildZip();
         var file = json ? Path.Combine(f.Root, "categories.json") : f.Zip;
         if (json)
@@ -79,12 +79,18 @@ public sealed class CategoryImportServiceTests
         var before = f.RecordSnapshot();
         var service = new CategoryImportService(f.TargetDb);
         var plan = service.Preview(file);
-        Assert.Equal(1, plan.AddedApps);
+        Assert.Equal(2, plan.AddedApps);
+        Assert.Contains(plan.Rows, row => row.Action == CategoryImportAction.AddUnclassifiedApp);
         Assert.Equal(0L, f.Scalar("SELECT COUNT(*) FROM apps;"));
         service.Apply(plan, f.Now);
 
-        var app = Assert.Single(f.Target.GetAppCategoryManagementRows(f.Now));
+        var catalog = f.Target.GetAppCategoryManagementRows(f.Now);
+        var app = Assert.Single(catalog, row => row.ProcessName == "PortableApp");
+        var unclassified = Assert.Single(catalog, row => row.ProcessName == "unclassified");
         Assert.Equal("Portable category", app.CategoryName);
+        Assert.Null(unclassified.PrimaryCategoryId);
+        Assert.Null(unclassified.ExecutablePath);
+        Assert.Null(unclassified.LastObservedAt);
         Assert.Null(app.ExecutablePath);
         Assert.Null(app.LastObservedAt);
         Assert.Equal(0, app.ObservationCount);
@@ -100,15 +106,52 @@ public sealed class CategoryImportServiceTests
             f.Target.StartProcessRuntimeSession(detected, 42, ProcessRuntimeTrackingScope.WindowedApps, true, true, detectedAt);
         var session = f.Target.StartForegroundSession(detected, detectedAt);
         f.Target.EndForegroundSession(session, detectedAt.AddSeconds(10));
-        Assert.Equal(1L, f.Scalar("SELECT COUNT(*) FROM apps;"));
+        Assert.Equal(2L, f.Scalar("SELECT COUNT(*) FROM apps;"));
         Assert.Equal(app.AppId, f.Scalar("SELECT app_id FROM foreground_sessions;"));
         Assert.Equal(app.AppId, f.Scalar("SELECT app_id FROM app_observations;"));
         if (runtimeFirst)
             Assert.Equal(app.AppId, f.Scalar("SELECT app_id FROM process_runtime_sessions;"));
-        Assert.Equal(detectedAt, DateTimeOffset.Parse((string)f.Scalar("SELECT first_seen_at FROM apps;")!));
-        Assert.Equal(detected.ExecutablePath, f.Scalar("SELECT executable_path FROM apps;"));
-        Assert.Equal("Portable category", Assert.Single(f.Target.GetAppCategoryManagementRows(detectedAt)).CategoryName);
+        Assert.Equal(detectedAt, DateTimeOffset.Parse((string)f.Scalar("SELECT first_seen_at FROM apps WHERE process_name='PortableApp';")!));
+        Assert.Equal(detected.ExecutablePath, f.Scalar("SELECT executable_path FROM apps WHERE process_name='PortableApp';"));
+        Assert.Equal("Portable category", Assert.Single(f.Target.GetAppCategoryManagementRows(detectedAt), row => row.AppId == app.AppId).CategoryName);
+
+        var unclassifiedSession = f.Target.StartForegroundSession(new("UNCLASSIFIED", "Local unclassified", @"D:\Installed\Unclassified.exe"), detectedAt.AddMinutes(1));
+        f.Target.EndForegroundSession(unclassifiedSession, detectedAt.AddMinutes(2));
+        Assert.Equal(2L, f.Scalar("SELECT COUNT(*) FROM apps;"));
+        Assert.Equal(unclassified.AppId, f.Scalar("SELECT app_id FROM foreground_sessions ORDER BY id DESC LIMIT 1;"));
+        Assert.Null(Assert.Single(f.Target.GetAppCategoryManagementRows(detectedAt.AddMinutes(2)),
+            row => row.AppId == unclassified.AppId).PrimaryCategoryId);
         Assert.Equal(sourceHash, f.Hash(file));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void UnclassifiedSourceNeverClearsAnExistingAssignmentEvenWithFilePriority(bool json)
+    {
+        using var f = new CategoryImportFixture();
+        f.AddApp(f.Source, "tracked", null);
+        f.AddApp(f.Source, "only-in-file", null);
+        var target = f.AddApp(f.Target, "tracked", null);
+        f.Target.SetAppPrimaryCategory(target, f.Category(f.TargetDb, "Game"));
+        f.BuildZip();
+        var file = json ? Path.Combine(f.Root, "categories.json") : f.Zip;
+        if (json)
+            CategoryTransferFile.Export(f.SourceDb, file, f.Now);
+
+        var service = new CategoryImportService(f.TargetDb);
+        var plan = CategoryImportService.Replan(service.Preview(file), new CategoryImportOptions(PreferFile: true));
+        Assert.Equal(1, plan.AddedApps);
+        Assert.Contains(plan.Rows, row => row.BackupProcess == "tracked" && row.Action == CategoryImportAction.KeepCurrent);
+        Assert.False(plan.RequiresOverwriteApproval);
+        var records = f.RecordSnapshot();
+
+        service.Apply(plan, f.Now);
+        Assert.Equal(records, f.RecordSnapshot());
+        Assert.Equal("user", f.Scalar("SELECT primary_category_source FROM apps WHERE process_name='tracked';"));
+        Assert.Equal(f.Category(f.TargetDb, "Game"), f.Scalar("SELECT primary_category_id FROM apps WHERE process_name='tracked';"));
+        Assert.Equal("none", f.Scalar("SELECT primary_category_source FROM apps WHERE process_name='only-in-file';"));
+        Assert.Equal(0L, f.Scalar("SELECT COUNT(*) FROM apps WHERE process_name='only-in-file' AND primary_category_id IS NOT NULL;"));
     }
 
     [Fact]

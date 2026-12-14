@@ -8,7 +8,7 @@ namespace TimePilot.WinForms.KYS24;
 internal sealed record ImportCategory(long Id, string Name, string? Color, int SortOrder, bool Builtin);
 internal sealed record ImportApp(long Id, string Process, string Display, string? Path, long? CategoryId, string Source, string? UpdatedAt);
 internal sealed record CategoryImportState(ImportCategory[] Categories, ImportApp[] Apps);
-internal enum CategoryImportAction { AddCategory, AddApp, Assign, KeepCurrent, KeepUser, PathConflict, UnsupportedCategory, MatchCategory, Replace, ReplaceUser, UpdateColor }
+internal enum CategoryImportAction { AddCategory, AddApp, AddUnclassifiedApp, Assign, KeepCurrent, KeepUser, PathConflict, UnsupportedCategory, MatchCategory, Replace, ReplaceUser, UpdateColor }
 internal sealed record CategoryImportOptions(bool PreferFile = false, bool ReplaceColors = false);
 internal sealed record CategoryImportRow(string App, string? Current, string? Backup, CategoryImportAction Action,
     long? AppId = null, long? BackupCategoryId = null, string? CurrentColor = null, string? FileColor = null,
@@ -21,7 +21,7 @@ internal sealed record CategoryImportPlan(string DatabasePath, string CurrentFin
     CategoryImportOptions? Options = null, CategoryImportState? CurrentSnapshot = null)
 {
     public int AddedCategories => Rows.Count(r => r.Action == CategoryImportAction.AddCategory);
-    public int AddedApps => Rows.Count(r => r.Action == CategoryImportAction.AddApp);
+    public int AddedApps => Rows.Count(r => r.Action is CategoryImportAction.AddApp or CategoryImportAction.AddUnclassifiedApp);
     public int AssignedApps => Rows.Count(r => r.Action == CategoryImportAction.Assign);
     public int ReplacedApps => Rows.Count(r => r.Action is CategoryImportAction.Replace or CategoryImportAction.ReplaceUser);
     public int ReplacedUserApps => Rows.Count(r => r.Action == CategoryImportAction.ReplaceUser);
@@ -118,7 +118,7 @@ internal sealed class CategoryImportService(string databasePath)
                 categoryIds[category.Id] = (long)insert.ExecuteScalar()!;
             }
         }
-        foreach (var row in plan.Rows.Where(r => r.Action == CategoryImportAction.AddApp))
+        foreach (var row in plan.Rows.Where(r => r.Action is CategoryImportAction.AddApp or CategoryImportAction.AddUnclassifiedApp))
         {
             using var insert = connection.CreateCommand();
             insert.Transaction = transaction;
@@ -126,12 +126,14 @@ internal sealed class CategoryImportService(string databasePath)
             insert.CommandText = """
                 INSERT INTO apps (process_name, display_name, first_seen_at, last_seen_at,
                     primary_category_id, primary_category_source, primary_category_updated_at)
-                VALUES ($process, $display, '', '', $category, 'import', $now);
+                VALUES ($process, $display, '', '', $category, $source, $updatedAt);
                 """;
             insert.Parameters.AddWithValue("$process", row.BackupProcess!);
             insert.Parameters.AddWithValue("$display", row.App);
-            insert.Parameters.AddWithValue("$category", categoryIds[row.BackupCategoryId!.Value]);
-            insert.Parameters.AddWithValue("$now", now.ToUniversalTime().ToString("O"));
+            var categoryId = row.BackupCategoryId;
+            insert.Parameters.AddWithValue("$category", categoryId.HasValue ? categoryIds[categoryId.Value] : DBNull.Value);
+            insert.Parameters.AddWithValue("$source", categoryId.HasValue ? AppCategorySource.Import : AppCategorySource.None);
+            insert.Parameters.AddWithValue("$updatedAt", categoryId.HasValue ? now.ToUniversalTime().ToString("O") : DBNull.Value);
             insert.ExecuteNonQuery();
         }
         foreach (var row in plan.Rows.Where(r => r.Action is CategoryImportAction.Assign or CategoryImportAction.Replace or CategoryImportAction.ReplaceUser))
@@ -173,12 +175,22 @@ internal sealed class CategoryImportService(string databasePath)
             rows.Add(new("", match?.Name, category.Name, action, BackupCategoryId: category.Id,
                 CurrentColor: match?.Color, FileColor: category.Color));
         }
-        foreach (var app in backup.Apps.Where(a => a.CategoryId is not null))
+        foreach (var app in backup.Apps)
         {
-            var category = backup.Categories.SingleOrDefault(c => c.Id == app.CategoryId)
-                ?? throw new InvalidDataException("A backup app references a missing category.");
             var match = current.Apps.SingleOrDefault(a => SameName(a.Process, app.Process));
             var currentCategory = current.Categories.SingleOrDefault(c => c.Id == match?.CategoryId)?.Name;
+            var display = match?.Display ?? app.Display;
+            if (string.IsNullOrWhiteSpace(display)) display = app.Process;
+            if (app.CategoryId is not { } categoryId)
+            {
+                rows.Add(new(display, currentCategory, null,
+                    match is null ? CategoryImportAction.AddUnclassifiedApp : CategoryImportAction.KeepCurrent,
+                    match?.Id, BackupProcess: app.Process));
+                continue;
+            }
+
+            var category = backup.Categories.SingleOrDefault(c => c.Id == categoryId)
+                ?? throw new InvalidDataException("A backup app references a missing category.");
             var target = MatchCategory(current.Categories, category);
             var sameAssignment = match?.CategoryId is { } id && id == target?.Id;
             var action = !supported.Contains(category.Id) ? CategoryImportAction.UnsupportedCategory
@@ -190,8 +202,7 @@ internal sealed class CategoryImportService(string databasePath)
                 : match.CategoryId is not null
                     ? options.PreferFile && !sameAssignment ? CategoryImportAction.Replace : CategoryImportAction.KeepCurrent
                 : CategoryImportAction.Assign;
-            var display = match?.Display ?? app.Display;
-            rows.Add(new(string.IsNullOrWhiteSpace(display) ? app.Process : display, currentCategory, category.Name,
+            rows.Add(new(display, currentCategory, category.Name,
                 action, match?.Id, category.Id, BackupProcess: app.Process));
         }
         return new(databasePath, Fingerprint(current), backup, rows.AsReadOnly(), processNameOnly, options, current);

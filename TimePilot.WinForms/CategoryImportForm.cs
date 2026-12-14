@@ -131,12 +131,13 @@ internal sealed class CategoryImportForm : Form
         foreach (var row in plan.Rows.OrderBy(r => r.Action switch
         {
             CategoryImportAction.ReplaceUser => 0, CategoryImportAction.Replace => 1, CategoryImportAction.UpdateColor => 2,
-            CategoryImportAction.AddCategory => 3, CategoryImportAction.AddApp => 4,
+            CategoryImportAction.AddCategory => 3, CategoryImportAction.AddApp or CategoryImportAction.AddUnclassifiedApp => 4,
             CategoryImportAction.Assign => 5, _ => 10 + (int)r.Action
         }))
         {
             var index = grid.Rows.Add(string.IsNullOrEmpty(row.App) ? text.CategoryRow : row.App,
-                text.Category(row.Current), text.Category(row.Backup),
+                text.Category(row.Current),
+                !row.IsCategory && row.BackupCategoryId is null ? text.Unclassified : text.Category(row.Backup),
                 row.IsCategory ? text.ColorValue(row.CurrentColor) : "",
                 row.IsCategory ? text.ColorValue(row.FileColor) : "", text.Action(row.Action));
             if (row.IsCategory)

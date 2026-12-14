@@ -31,7 +31,7 @@ public sealed class CategoryTransferFileTests
         Assert.Equal(new[] { "Assignments", "Categories", "ExportedAtUtc", "Format", "Version" },
             root.EnumerateObject().Select(p => p.Name).OrderBy(n => n));
         Assert.Equal(CategoryTransferFile.Format, root.GetProperty("Format").GetString());
-        Assert.Equal(1, root.GetProperty("Version").GetInt32());
+        Assert.Equal(2, root.GetProperty("Version").GetInt32());
         foreach (var category in root.GetProperty("Categories").EnumerateArray())
         {
             Assert.Equal(new[] { "Color", "Id", "IsBuiltin", "Name", "SortOrder" },
@@ -90,7 +90,7 @@ public sealed class CategoryTransferFileTests
         var root = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
         switch (change)
         {
-            case "version": root["Version"] = 2; break;
+            case "version": root["Version"] = 3; break;
             case "format": root["Format"] = "other-data"; break;
             case "null": root["Categories"]!.AsArray().Add((JsonNode?)null); break;
             case "reference": root["Assignments"]![0]!["CategoryId"] = 90000; break;
@@ -102,6 +102,23 @@ public sealed class CategoryTransferFileTests
         var before = f.Hash(f.TargetDb);
         Assert.ThrowsAny<Exception>(() => new CategoryImportService(f.TargetDb).Preview(path));
         Assert.Equal(before, f.Hash(f.TargetDb));
+    }
+
+    [Fact]
+    public void LegacyVersionOneReadsAssignmentsButRejectsUnclassifiedEntries()
+    {
+        using var f = new CategoryImportFixture();
+        f.PrepareApp();
+        var path = Path.Combine(f.Root, "legacy-categories.json");
+        CategoryTransferFile.Export(f.SourceDb, path, f.Now);
+        var legacy = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        legacy["Version"] = 1;
+        File.WriteAllText(path, legacy.ToJsonString());
+        Assert.Equal(1, new CategoryImportService(f.TargetDb).Preview(path).AssignedApps);
+
+        legacy["Assignments"]![0]!["CategoryId"] = null;
+        File.WriteAllText(path, legacy.ToJsonString());
+        Assert.Throws<InvalidDataException>(() => CategoryTransferFile.Read(path));
     }
 
     [Fact]

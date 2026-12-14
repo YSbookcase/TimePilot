@@ -8,8 +8,8 @@ internal sealed class CategoryImportText(UiLanguage language)
     public string ImportFilter => English ? "Category JSON or backup ZIP (*.json;*.zip)|*.json;*.zip" : "분류 JSON 또는 백업 ZIP (*.json;*.zip)|*.json;*.zip";
     public string ExportFilter => English ? "Category JSON (*.json)|*.json" : "분류 JSON (*.json)|*.json";
     public string ExportWarning => English
-        ? "Export categories, colors and assignments to a category-only JSON file. Usage records, settings, executable paths and aliases are excluded. Category names and classified app process names are included and may reveal private information. Review the file before sharing. This is not a full backup. Continue?"
-        : "분류·색상·앱별 분류 지정을 전용 JSON 파일로 내보냅니다. 사용 기록·설정·실행 경로·별칭은 제외합니다. 분류명과 분류된 앱의 프로세스명은 포함되므로 개인 정보가 드러날 수 있습니다. 공유 전에 내용을 확인하세요. 전체 백업 파일은 아닙니다. 계속할까요?";
+        ? "Export app names and categories to JSON, including the process names of unclassified apps. Usage records, settings, executable paths and aliases are excluded. The names may reveal private information; review the file before sharing. This is not a full backup. Continue?"
+        : "미분류 앱을 포함한 모든 앱의 프로세스명과 분류를 JSON으로 내보냅니다. 사용 기록·설정·실행 경로·별칭은 제외합니다. 앱과 분류 이름에 개인정보가 드러날 수 있으니 공유 전에 확인하세요. 전체 백업 파일은 아닙니다. 계속할까요?";
     public string Exporting => English ? "Exporting app categories..." : "앱 분류 내보내기 중...";
     public string ExportCompleted(string path) => English ? $"Category export completed.\n{path}" : $"분류 내보내기 완료.\n{path}";
     public string ExportFailed(string reason) => English ? $"Could not export categories.\n{reason}" : $"분류 내보내기에 실패했습니다.\n{reason}";
@@ -17,8 +17,8 @@ internal sealed class CategoryImportText(UiLanguage language)
         ? "This category-only file excludes executable paths. Apps are matched by process name only. Missing entries never clear current assignments. This is not a complete category restore."
         : "분류 전용 파일에는 실행 경로가 없어 프로세스명으로만 앱을 맞춥니다. 파일에 없는 항목은 초기화하지 않습니다. 완전한 분류 복원은 아닙니다.";
     public string Warning => English
-        ? "Add missing classified apps without importing usage records or executable paths. Current assignments are kept by default. Known path conflicts are skipped. A safety backup is recommended."
-        : "분류된 앱이 목록에 없으면 추가하되 사용 기록이나 실행 경로는 가져오지 않습니다. 기본값은 현재 분류 유지이며, 실행 경로가 충돌하면 건너뜁니다. 안전 백업 생성을 권장합니다.";
+        ? "Add missing apps without importing usage records or paths. Unclassified entries never change existing assignments. Known path conflicts are skipped. A safety backup is recommended."
+        : "목록에 없는 앱은 추가하되 사용 기록이나 경로는 가져오지 않습니다. 파일에서 미분류인 앱은 기존 분류를 바꾸지 않습니다. 경로 충돌은 건너뜁니다. 안전 백업을 권장합니다.";
     public string Priority => English ? "Priority" : "적용 기준";
     public string CurrentPriority => English ? "Keep current assignments (default)" : "현재 분류 유지 (기본)";
     public string FilePriority => English ? "Use file assignments" : "파일 분류 우선";
@@ -48,6 +48,7 @@ internal sealed class CategoryImportText(UiLanguage language)
     public string Current => English ? "Current category" : "현재 분류";
     public string Backup => English ? "File category" : "파일 분류";
     public string Result => English ? "Action" : "처리";
+    public string Unclassified => English ? "Unclassified" : "미분류";
     public string Category(string? name)
     {
         if (name is null) return "-";
@@ -90,6 +91,8 @@ internal sealed class CategoryImportText(UiLanguage language)
         (false, CategoryImportAction.PathConflict) => "건너뜀: 실행 경로 다름 (확인 필요)",
         (true, CategoryImportAction.AddApp) => "Add app with its category",
         (false, CategoryImportAction.AddApp) => "새 앱과 분류 추가",
+        (true, CategoryImportAction.AddUnclassifiedApp) => "Add as unclassified",
+        (false, CategoryImportAction.AddUnclassifiedApp) => "새 앱을 미분류로 추가",
         (true, CategoryImportAction.MatchCategory) => "Use existing category / color",
         (false, CategoryImportAction.MatchCategory) => "기존 분류·색상 사용",
         (true, _) => "Skip: category cannot be matched",

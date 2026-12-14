@@ -24,7 +24,7 @@ The same frozen-payload rule applies to JSON input.
 ## Category-Only Export
 
 Settings > App Categories > Export app categories writes a new `.json` file using format
-`activelogbook-categories`, version 1. Export is read-only and uses a consistent
+`activelogbook-categories`, version 2. Export is read-only and uses a consistent
 read transaction. It never overwrites an existing file; publication uses a unique
 owned staging file in the chosen directory. A failure can leave a private-data
 staging file only if cleanup is blocked by permissions or locks.
@@ -33,12 +33,15 @@ The file uses an explicit whitelist:
 
 - Header: Format, Version, ExportedAtUtc (export time, not usage time).
 - Categories: file-local Id, Name, Color, SortOrder, IsBuiltin.
-- Assignments: ProcessName and file-local CategoryId, for classified apps only.
+- Assignments: ProcessName and file-local CategoryId for each app. Version 2 uses
+  a null CategoryId for unclassified apps; version 1 files remain readable and
+  only contain classified apps. Older readers do not accept version 2.
 
 No session rows, usage durations/timestamps, settings, executable paths, display
 names, user aliases, exclusions, recommendations or original database IDs are
-serialized. It includes unused categories too. Category names and classified app
-process names remain potentially sensitive; this is not anonymization or encryption.
+serialized. It includes unused categories too. Category names and process names
+of classified and unclassified apps remain potentially sensitive; this is not
+anonymization or encryption.
 Review user-authored names before sharing and use a full backup for recovery.
 
 JSON input is limited to 8 MiB and depth 32, rejects unknown format versions,
@@ -59,8 +62,8 @@ path-conflict checks when both paths are known, even in file-priority mode.
   and differ (ignoring case and slash direction), the app is skipped. Missing paths
   do not prove identity; this is the documented conservative first-stage policy,
   not executable identity verification.
-- Missing classified apps are added to the app catalog with their category.
-  Unclassified source apps are not added. New rows do not copy executable paths,
+- Missing apps are added to the app catalog with their category, or as
+  unclassified when no category was provided. New rows do not copy executable paths,
   aliases, observations or usage sessions from the source. Existing app matching
   and known path conflict handling are unchanged.
 - New catalog rows have empty seen timestamps until observed on this PC.
@@ -72,7 +75,7 @@ path-conflict checks when both paths are known, even in file-priority mode.
 - By default every current assignment is retained, including `user`, `recommendation`, and
   earlier `import` assignments. Explicit `user` source is retained even with no
   category. Only unclassified, non-user apps receive an `import` assignment.
-- The preview shows added/matched categories and each classified backup app's
+- The preview shows added/matched categories and each source app's
   current category, file category, and keep/assign/skip/replace decision.
 
 ## Conflict Choices And Explicit Approval
@@ -96,9 +99,8 @@ path-conflict checks when both paths are known, even in file-priority mode.
   rejects such a plan without the approval flag, including before safety-backup
   creation. Backup skipping requires its own separate confirmation.
 - Neither priority deletes categories/apps nor clears current assignments for
-  missing or unclassified input entries. Version 1 JSON omits unclassified apps,
-  and ZIP category import ignores unclassified assignments as well. This is not a
-  complete historical category restore; that needs a separately versioned policy.
+  missing or unclassified input entries. Existing apps keep their assignments
+  when the file entry is unclassified, even in file-priority mode.
 
 Choice changes recalculate the preview from the same frozen current/file metadata;
 they do not reopen the input or silently refresh the approval basis. Apply still
@@ -123,7 +125,7 @@ New app identities do invalidate it. SQLite rolls back all category/assignment
 changes on any apply error, including errors after category creation.
 
 Only `app_categories` insertions, approved color/updated_at changes, missing
-classified catalog rows, and the three `apps.primary_category_*` assignment
+app catalog rows, and the three `apps.primary_category_*` assignment
 fields are written. Aliases, exclusion flags, recommendations, usage sessions,
 durations, settings and source archives are not restored or replaced. Recording
 continues during preview. Foreground sampling pauses during safety backup/apply and
