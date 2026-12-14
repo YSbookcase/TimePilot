@@ -20,7 +20,7 @@ public partial class Form1
             progress.Close();
             SetExportRunning(false, null);
             if (isClosing || IsDisposed || owner.IsDisposed) return false;
-            using var preview = new CategoryImportForm(plan, settings.UiLanguage, async (approvedPlan, createBackup, overwriteApproved) =>
+            using var preview = new CategoryImportForm(plan, settings.UiLanguage, async (approvedPlan, backupPath, overwriteApproved) =>
             {
                 var wasEnabled = sampleTimer.Enabled;
                 sampleTimer.Stop();
@@ -28,14 +28,12 @@ public partial class Form1
                 {
                     return await Task.Run(() =>
                     {
-                        if (!createBackup)
+                        if (backupPath is null)
                         {
                             service.Apply(approvedPlan, DateTimeOffset.UtcNow, overwriteApproved);
                             return (string?)null;
                         }
-                        Directory.CreateDirectory(AppDataPaths.BackupDirectory);
-                        var safetyPath = Path.Combine(AppDataPaths.BackupDirectory,
-                            $"ActiveLogbook-before-category-import-{Guid.NewGuid():N}.zip");
+                        var safetyPath = BackupRemovalPreparation.ForCurrentApp().ValidateDestination(backupPath);
                         service.ApplyWithSafetyBackup(approvedPlan, new DataBackupService(), safetyPath, DateTimeOffset.UtcNow, overwriteApproved);
                         return safetyPath;
                     });
@@ -44,7 +42,7 @@ public partial class Form1
                 {
                     if (wasEnabled && !isClosing && !IsDisposed) sampleTimer.Start();
                 }
-            });
+            }, dialog => ChooseCategoryImportBackupPath(dialog, text));
             preview.ShowDialog(owner);
             if (preview.Applied)
             {
@@ -74,6 +72,58 @@ public partial class Form1
             if (!IsDisposed) { SetExportRunning(false, null); ClearExportStatus(); }
         }
     }
+
+    private string? ChooseCategoryImportBackupPath(Form owner, CategoryImportText text)
+    {
+        var policy = BackupRemovalPreparation.ForCurrentApp();
+        using var folder = new FolderBrowserDialog
+        {
+            Description = text.BackupFolderPrompt,
+            UseDescriptionForTitle = true,
+            InitialDirectory = GetCategoryImportBackupInitialDirectory(settings.LastCategoryImportBackupDirectory,
+                Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), policy)
+        };
+        if (folder.ShowDialog(owner) != DialogResult.OK) return null;
+        string path;
+        try
+        {
+            path = CreateCategoryImportBackupPath(folder.SelectedPath, policy);
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException)
+        {
+            CenteredMessageDialog.Show(owner, text.BackupFolderRejected(ex.Message), text.Title,
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return null;
+        }
+
+        try
+        {
+            settings.RememberCategoryImportBackupDirectory(Path.GetDirectoryName(path)!);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            System.Diagnostics.Debug.WriteLine($"Could not remember category import backup directory: {ex}");
+        }
+        return path;
+    }
+
+    internal static string GetCategoryImportBackupInitialDirectory(string? remembered, string documents, BackupRemovalPreparation policy)
+    {
+        if (string.IsNullOrWhiteSpace(remembered) || !Path.IsPathFullyQualified(remembered) || !Directory.Exists(remembered))
+            return documents;
+
+        try
+        {
+            return Path.GetDirectoryName(CreateCategoryImportBackupPath(remembered, policy))!;
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException)
+        {
+            return documents;
+        }
+    }
+
+    private static string CreateCategoryImportBackupPath(string directory, BackupRemovalPreparation policy) =>
+        policy.ValidateDestination(Path.Combine(directory, $"ActiveLogbook-full-before-category-import-{Guid.NewGuid():N}.zip"));
 
     private bool CanStartAppCategoryTransfer(Form owner, string title)
     {

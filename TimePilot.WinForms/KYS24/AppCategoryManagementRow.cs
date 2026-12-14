@@ -133,7 +133,12 @@ namespace TimePilot.WinForms.KYS24
                 if (IsCurrentSessionProcess)
                     return UiText.Main.UserProcess;
 
-                return HasRuntimeObservation ? UiText.Main.AllProcesses : "";
+                if (HasRuntimeObservation)
+                    return UiText.Main.AllProcesses;
+
+                return ObservationCount == 0 && LastObservedAt is null
+                    ? UiText.CurrentLanguage == UiLanguage.English ? "Not yet observed" : "아직 감지 안 됨"
+                    : "";
             }
         }
 

@@ -513,6 +513,8 @@ namespace TimePilot.WinForms
             if (!await importCategories(this) || IsDisposed) return;
             lastCategoryChange = null;
             CategoriesChanged = true;
+            if (Equals(filterComboBox.SelectedItem, UncategorizedText))
+                filterComboBox.SelectedItem = AllText;
             await LoadDataAsync();
         });
 

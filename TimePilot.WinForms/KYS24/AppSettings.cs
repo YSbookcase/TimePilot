@@ -79,6 +79,8 @@ namespace TimePilot.WinForms.KYS24
 
         public string? LastExternalBackupPath { get; set; }
 
+        public string? LastCategoryImportBackupDirectory { get; private set; }
+
         public UiLanguage UiLanguage { get; set; } = DefaultUiLanguage;
 
         public string KoreanWebSearchSuffix { get; set; } = DefaultKoreanWebSearchSuffix;
@@ -199,6 +201,7 @@ namespace TimePilot.WinForms.KYS24
                 settings.AutomaticBackupLastError = NormalizeNullableText(persisted?.AutomaticBackupLastError);
                 settings.LastExternalBackupAt = persisted?.LastExternalBackupAt;
                 settings.LastExternalBackupPath = NormalizeNullableText(persisted?.LastExternalBackupPath);
+                settings.LastCategoryImportBackupDirectory = NormalizeNullableText(persisted?.LastCategoryImportBackupDirectory);
                 settings.UiLanguage = NormalizeUiLanguage(persisted?.UiLanguage);
                 settings.KoreanWebSearchSuffix = NormalizeKoreanWebSearchSuffix(persisted?.KoreanWebSearchSuffix);
                 settings.ProcessRuntimeTrackingScope = NormalizeProcessRuntimeTrackingScope(
@@ -260,6 +263,7 @@ namespace TimePilot.WinForms.KYS24
                 settings.AutomaticBackupLastError = null;
                 settings.LastExternalBackupAt = null;
                 settings.LastExternalBackupPath = null;
+                settings.LastCategoryImportBackupDirectory = null;
                 settings.UiLanguage = DefaultUiLanguage;
                 settings.KoreanWebSearchSuffix = DefaultKoreanWebSearchSuffix;
                 settings.ProcessRuntimeTrackingScope = DefaultProcessRuntimeTrackingScope;
@@ -319,6 +323,7 @@ namespace TimePilot.WinForms.KYS24
                 AutomaticBackupLastError = NormalizeNullableText(AutomaticBackupLastError),
                 LastExternalBackupAt = LastExternalBackupAt,
                 LastExternalBackupPath = NormalizeNullableText(LastExternalBackupPath),
+                LastCategoryImportBackupDirectory = NormalizeNullableText(LastCategoryImportBackupDirectory),
                 UiLanguage = NormalizeUiLanguage(UiLanguage),
                 KoreanWebSearchSuffix = NormalizeKoreanWebSearchSuffix(KoreanWebSearchSuffix),
                 ProcessRuntimeTrackingEnabled = ProcessRuntimeTrackingEnabled,
@@ -372,6 +377,7 @@ namespace TimePilot.WinForms.KYS24
             AutomaticBackupLastError = persisted.AutomaticBackupLastError;
             LastExternalBackupAt = persisted.LastExternalBackupAt;
             LastExternalBackupPath = persisted.LastExternalBackupPath;
+            LastCategoryImportBackupDirectory = persisted.LastCategoryImportBackupDirectory;
             UiLanguage = persisted.UiLanguage;
             KoreanWebSearchSuffix = persisted.KoreanWebSearchSuffix;
             ProcessRuntimeTrackingEnabled = persisted.ProcessRuntimeTrackingEnabled;
@@ -514,6 +520,15 @@ namespace TimePilot.WinForms.KYS24
         {
             LastExternalBackupAt = completedAt;
             LastExternalBackupPath = path;
+            Save();
+        }
+
+        internal void RememberCategoryImportBackupDirectory(string directory)
+        {
+            if (string.Equals(LastCategoryImportBackupDirectory, directory, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            LastCategoryImportBackupDirectory = directory;
             Save();
         }
 
@@ -776,6 +791,8 @@ namespace TimePilot.WinForms.KYS24
             public DateTimeOffset? LastExternalBackupAt { get; set; }
 
             public string? LastExternalBackupPath { get; set; }
+
+            public string? LastCategoryImportBackupDirectory { get; set; }
 
             public UiLanguage UiLanguage { get; set; } = DefaultUiLanguage;
 

@@ -5,7 +5,8 @@ namespace TimePilot.WinForms;
 internal sealed class CategoryImportForm : Form
 {
     private readonly CategoryImportText text;
-    private readonly Func<CategoryImportPlan, bool, bool, Task<string?>> apply;
+    private readonly Func<CategoryImportPlan, string?, bool, Task<string?>> apply;
+    private readonly Func<Form, string?> chooseBackupPath;
     private readonly Func<bool> confirmWithoutBackup;
     private readonly Func<CategoryImportPlan, bool> confirmOverwrite;
     private CategoryImportPlan plan;
@@ -22,11 +23,13 @@ internal sealed class CategoryImportForm : Form
     private bool started;
     public bool Applied { get; private set; }
 
-    public CategoryImportForm(CategoryImportPlan plan, UiLanguage language, Func<CategoryImportPlan, bool, bool, Task<string?>> apply,
-        Func<bool>? confirmWithoutBackup = null, Func<CategoryImportPlan, bool>? confirmOverwrite = null)
+    public CategoryImportForm(CategoryImportPlan plan, UiLanguage language, Func<CategoryImportPlan, string?, bool, Task<string?>> apply,
+        Func<Form, string?> chooseBackupPath, Func<bool>? confirmWithoutBackup = null,
+        Func<CategoryImportPlan, bool>? confirmOverwrite = null)
     {
         text = new(language);
         this.apply = apply;
+        this.chooseBackupPath = chooseBackupPath;
         this.plan = plan;
         this.confirmWithoutBackup = confirmWithoutBackup ?? (() => CenteredMessageDialog.Show(this,
             text.SkipBackupConfirmation, text.Title, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes);
@@ -131,14 +134,16 @@ internal sealed class CategoryImportForm : Form
         foreach (var row in plan.Rows.OrderBy(r => r.Action switch
         {
             CategoryImportAction.ReplaceUser => 0, CategoryImportAction.Replace => 1, CategoryImportAction.UpdateColor => 2,
-            CategoryImportAction.AddCategory => 3, CategoryImportAction.Assign => 4, _ => 10 + (int)r.Action
+            CategoryImportAction.AddCategory => 3, CategoryImportAction.AddApp or CategoryImportAction.AddUnclassifiedApp => 4,
+            CategoryImportAction.Assign => 5, _ => 10 + (int)r.Action
         }))
         {
             var index = grid.Rows.Add(string.IsNullOrEmpty(row.App) ? text.CategoryRow : row.App,
-                text.Category(row.Current), text.Category(row.Backup),
-                row.AppId is null ? text.ColorValue(row.CurrentColor) : "",
-                row.AppId is null ? text.ColorValue(row.FileColor) : "", text.Action(row.Action));
-            if (row.AppId is null)
+                text.Category(row.Current),
+                !row.IsCategory && row.BackupCategoryId is null ? text.Unclassified : text.Category(row.Backup),
+                row.IsCategory ? text.ColorValue(row.CurrentColor) : "",
+                row.IsCategory ? text.ColorValue(row.FileColor) : "", text.Action(row.Action));
+            if (row.IsCategory)
             {
                 SetColorSwatch(grid.Rows[index].Cells[3], row.CurrentColor);
                 SetColorSwatch(grid.Rows[index].Cells[4], row.FileColor);
@@ -166,7 +171,13 @@ internal sealed class CategoryImportForm : Form
         var overwriteApproved = approvedPlan.RequiresOverwriteApproval;
         if (overwriteApproved && !confirmOverwrite(approvedPlan)) return;
         var shouldCreateBackup = createBackup.Checked;
-        if (!shouldCreateBackup && !confirmWithoutBackup()) return;
+        string? backupPath = null;
+        if (shouldCreateBackup)
+        {
+            backupPath = chooseBackupPath(this);
+            if (backupPath is null) return;
+        }
+        else if (!confirmWithoutBackup()) return;
         busy = true;
         started = true;
         priority.Enabled = false;
@@ -178,7 +189,7 @@ internal sealed class CategoryImportForm : Form
         status.Text = shouldCreateBackup ? text.Applying : text.ApplyingWithoutBackup;
         try
         {
-            var safetyPath = await apply(approvedPlan, shouldCreateBackup, overwriteApproved);
+            var safetyPath = await apply(approvedPlan, backupPath, overwriteApproved);
             Applied = true;
             if (!IsDisposed) status.Text = text.Completed(safetyPath);
         }

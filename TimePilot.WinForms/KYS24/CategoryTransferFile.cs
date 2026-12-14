@@ -7,7 +7,8 @@ namespace TimePilot.WinForms.KYS24;
 internal static class CategoryTransferFile
 {
     internal const string Format = "activelogbook-categories";
-    internal const int Version = 1;
+    private const int LegacyVersion = 1;
+    internal const int Version = 2;
     internal const int MaximumBytes = 8 * 1024 * 1024;
     private static readonly JsonSerializerOptions Options = new()
     {
@@ -24,8 +25,8 @@ internal static class CategoryTransferFile
         // File-local IDs avoid exporting database row identities.
         var categories = state.Categories.Select((c, index) => new TransferCategory(index + 1, c.Name, c.Color, c.SortOrder, c.Builtin)).ToArray();
         var ids = state.Categories.Select((c, index) => (c.Id, LocalId: (long)index + 1)).ToDictionary(c => c.Id, c => c.LocalId);
-        var assignments = state.Apps.Where(a => a.CategoryId is not null).OrderBy(a => a.Process, StringComparer.OrdinalIgnoreCase)
-            .Select(a => new TransferAssignment(a.Process, ids[a.CategoryId!.Value])).ToArray();
+        var assignments = state.Apps.OrderBy(a => a.Process, StringComparer.OrdinalIgnoreCase)
+            .Select(a => new TransferAssignment(a.Process, a.CategoryId is { } categoryId ? ids[categoryId] : null)).ToArray();
         var document = new TransferDocument(Format, Version, now.ToUniversalTime(), categories, assignments);
         var bytes = JsonSerializer.SerializeToUtf8Bytes(document, Options);
         if (bytes.Length > MaximumBytes) throw new InvalidDataException("The category file exceeds the 8 MiB limit.");
@@ -63,11 +64,13 @@ internal static class CategoryTransferFile
 
     private static CategoryImportState ToState(TransferDocument document)
     {
-        if (document.Format != Format || document.Version != Version)
+        if (document.Format != Format || document.Version is not (LegacyVersion or Version))
             throw new InvalidDataException("Unsupported category file format or version.");
         if (document.Categories is null || document.Assignments is null
             || document.Categories.Any(c => c is null) || document.Assignments.Any(a => a is null))
             throw new InvalidDataException("The category file contains missing data.");
+        if (document.Version == LegacyVersion && document.Assignments.Any(a => a.CategoryId is null))
+            throw new InvalidDataException("Version 1 category files require a category for each app.");
         return CategoryImportService.ValidateState(new(
             document.Categories.Select(c => new ImportCategory(c.Id, c.Name, c.Color, c.SortOrder, c.IsBuiltin)).ToArray(),
             document.Assignments.Select((a, index) => new ImportApp(index + 1, a.ProcessName, a.ProcessName, null,
@@ -88,5 +91,5 @@ internal static class CategoryTransferFile
         [property: JsonRequired] bool IsBuiltin);
     private sealed record TransferAssignment(
         [property: JsonRequired] string ProcessName,
-        [property: JsonRequired] long CategoryId);
+        [property: JsonRequired] long? CategoryId);
 }

@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using Microsoft.Data.Sqlite;
+using TimePilot.WinForms;
 using TimePilot.WinForms.KYS24;
 using Xunit;
 
@@ -102,6 +103,31 @@ public sealed class BackupRemovalPreparationTests
         Assert.Equal(fixture.Backup, loaded.LastExternalBackupPath);
         Assert.Equal("뜻", loaded.KoreanWebSearchSuffix);
         Assert.False(loaded.AutomaticBackupEnabled);
+    }
+
+    [Fact]
+    public void CategoryImportStartsInDocumentsThenUsesItsOwnRememberedExternalFolder()
+    {
+        using var fixture = new RemovalFixture();
+        var settingsPath = Path.Combine(fixture.Root, "folder-settings.json");
+        var documents = Path.Combine(fixture.Root, "Documents");
+        var automatic = Path.Combine(fixture.Root, "Automatic");
+        Directory.CreateDirectory(documents);
+        Directory.CreateDirectory(automatic);
+        var settings = AppSettings.Load(settingsPath);
+        settings.SetAutomaticBackup(true, automatic, 5);
+        var policy = new BackupRemovalPreparation(fixture.Data);
+
+        Assert.Equal(documents, Form1.GetCategoryImportBackupInitialDirectory(
+            settings.LastCategoryImportBackupDirectory, documents, policy));
+        settings.RememberCategoryImportBackupDirectory(fixture.External);
+        var reloaded = AppSettings.Load(settingsPath);
+        Assert.Equal(automatic, reloaded.AutomaticBackupDirectory);
+        Assert.Equal(fixture.External, Form1.GetCategoryImportBackupInitialDirectory(
+            reloaded.LastCategoryImportBackupDirectory, documents, policy));
+        Assert.Equal(documents, Form1.GetCategoryImportBackupInitialDirectory(
+            Path.Combine(fixture.Root, "removed"), documents, policy));
+        Assert.Equal(documents, Form1.GetCategoryImportBackupInitialDirectory(fixture.Data, documents, policy));
     }
 }
 

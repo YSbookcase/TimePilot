@@ -2416,7 +2416,8 @@ namespace TimePilot.WinForms.KYS24
                     first_seen_at,
                     last_seen_at,
                     1
-                FROM apps;
+                FROM apps
+                WHERE first_seen_at <> '';
                 """;
             command.ExecuteNonQuery();
         }
@@ -2991,6 +2992,7 @@ namespace TimePilot.WinForms.KYS24
                 ON CONFLICT(process_name) DO UPDATE SET
                     display_name = excluded.display_name,
                     executable_path = COALESCE(excluded.executable_path, apps.executable_path),
+                    first_seen_at = CASE WHEN apps.first_seen_at = '' THEN excluded.first_seen_at ELSE apps.first_seen_at END,
                     last_seen_at = excluded.last_seen_at;
                 """;
             insertCommand.Parameters.AddWithValue("$processName", app.ProcessName);
